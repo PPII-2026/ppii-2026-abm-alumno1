@@ -2,7 +2,4 @@ __pycache__/
 *.py[cod]
 frontend/node_modules/
 frontend/dist/
-/.vs
-/tests
-/README.md
-/bomberos.db
+tests/

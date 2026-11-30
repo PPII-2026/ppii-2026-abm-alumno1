@@ -1,4 +1,6 @@
 import argparse
+import hashlib
+import secrets
 import sqlite3
 from pathlib import Path
 
@@ -22,6 +24,12 @@ DEFAULT_RANKS = (
     "comandante general",
 )
 
+DEFAULT_PERMISSIONS = (
+    ("Administrador", "Acceso completo a la administración del sistema."),
+    ("Gestionar usuarios", "Crear, modificar, consultar y dar de baja usuarios."),
+    ("Gestionar permisos", "Asignar o quitar permisos a los usuarios."),
+)
+
 
 def connect_database(database_path: Path = DEFAULT_DATABASE) -> sqlite3.Connection:
     connection = sqlite3.connect(database_path)
@@ -41,6 +49,37 @@ def initialize_database(database_path: Path) -> None:
             "INSERT OR IGNORE INTO rango (nombre) VALUES (?)",
             ((rank,) for rank in DEFAULT_RANKS),
         )
+        connection.executemany(
+            "INSERT OR IGNORE INTO perms (nombre, descripcion) VALUES (?, ?)",
+            DEFAULT_PERMISSIONS,
+        )
+        if (
+            database_path == DEFAULT_DATABASE
+            and connection.execute(
+                "SELECT 1 FROM personal WHERE legajo = 'admin'"
+            ).fetchone() is None
+        ):
+            salt = secrets.token_bytes(16)
+            digest = hashlib.pbkdf2_hmac("sha256", b"admin123", salt, 600_000)
+            password_hash = "pbkdf2_sha256$600000${}${}".format(
+                salt.hex(), digest.hex()
+            )
+            connection.execute(
+                """
+                INSERT INTO personal
+                    (legajo, nombres, apellidos, rango_id, pass_hashed, reserva)
+                VALUES ('admin', 'Administrador', 'Sistema', 1, ?, 0)
+                """,
+                (password_hash,),
+            )
+            connection.execute(
+                """
+                INSERT INTO personal_perms (perm_id, legajo, activo)
+                SELECT perm_id, 'admin', 1
+                FROM perms
+                WHERE nombre IN ('Administrador', 'Gestionar usuarios', 'Gestionar permisos')
+                """
+            )
         connection.commit()
         violations = connection.execute("PRAGMA foreign_key_check").fetchall()
         if violations:

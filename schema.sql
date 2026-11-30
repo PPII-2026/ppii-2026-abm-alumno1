@@ -104,6 +104,14 @@ CREATE TABLE IF NOT EXISTS personal_perms (
         ON UPDATE CASCADE ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY NOT NULL,
+    legajo TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    FOREIGN KEY (legajo) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_personal_rango_id
     ON personal (rango_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_stock_estado_id

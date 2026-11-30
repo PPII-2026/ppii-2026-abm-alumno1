@@ -1,0 +1,92 @@
+# Base de datos SQLite
+
+Esquema inicial para administrar personal, rangos, ropa, asignaciones,
+comentarios y permisos. Se usa SQLite estándar desde Python, sin dependencia
+de SQLAlchemy; el archivo `bomberos.db` puede conectarse posteriormente desde
+SQLAlchemy.
+
+## Inicializar
+
+Requiere Python 3.9 o posterior. Desde esta carpeta, ejecuta:
+
+```powershell
+python init_db.py
+```
+
+Esto crea `bomberos.db` junto a los archivos del proyecto. Para usar otra
+ruta:
+
+```powershell
+python init_db.py --db "C:\ruta\al\proyecto.db"
+```
+
+La inicialización es repetible y conserva los datos existentes. Las fechas se
+guardan como texto ISO 8601 (`YYYY-MM-DD` o `YYYY-MM-DD HH:MM:SS`); los campos
+booleanos usan `0` y `1`. Las claves foráneas se activan al inicializar la
+base. Como SQLite activa las claves foráneas por conexión, para futuras
+operaciones directas con `sqlite3` usa `connect_database()` de `init_db.py`.
+Al configurar SQLAlchemy habrá que activar esa misma opción en cada conexión.
+
+## Gestión de usuarios
+
+La primera inicialización carga los rangos indicados para el personal. Se
+conservan rangos existentes y las inicializaciones posteriores no duplican
+entradas. Los usuarios se guardan en `personal`; la baja es lógica
+(`inactivo = 1`) para mantener el historial y sus relaciones.
+
+Para iniciar la API desde la raíz del proyecto:
+
+```powershell
+python init_db.py
+python -m backend.api
+```
+
+En otra terminal, inicia el frontend React:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Abre la dirección local que muestra Vite (normalmente
+`http://127.0.0.1:5173`). La API usa solo la biblioteca estándar de Python y
+escucha en `127.0.0.1:8000`. Se puede seleccionar otra base con la variable
+`BOMBEROS_DB` antes de iniciar la API. El formulario permite crear y modificar usuarios, buscar por
+legajo/nombre/apellido/rango y dar de baja. Las contraseñas requeridas por el
+esquema se guardan con PBKDF2. La pantalla de inicio de sesión consulta el
+personal activo y sus permisos; la primera inicialización de la base por
+defecto crea el usuario administrador `admin` con contraseña `admin123`.
+Al iniciar sesión se crea una sesión de servidor de ocho horas y se entrega en
+una cookie `HttpOnly` y `SameSite=Lax`; la cookie se conserva al recargar la
+interfaz. El cierre de sesión invalida la sesión. En instalaciones detrás de
+HTTPS, configura `BOMBEROS_COOKIE_SECURE=1` en el proceso de la API para marcar
+la cookie como `Secure`.
+La ruta `/` siempre muestra el inicio de sesión. Después de ingresar, las
+secciones están disponibles en `/users` y `/permissions`; el menú lateral y
+el historial del navegador permiten navegar entre ellas mientras la sesión
+siga activa.
+
+La sección de permisos muestra los permisos predefinidos del sistema con su
+nombre y descripción. Desde ella el administrador puede asignar o retirar
+permisos a usuarios activos sin modificar ni crear permisos.
+
+Para ejecutar las pruebas del backend:
+
+```powershell
+python -m unittest discover -s tests
+```
+
+## Tablas
+
+- `personal` y `rango`: personal y sus rangos.
+- `ropa_stock`, `ropa_estado`, `ropa_tipo` y `proveedor`: inventario de ropa y
+  sus catálogos.
+- `ropa_personal`: historial de asignaciones de ropa al personal.
+- `ropa_comentario`: comentarios asociados a una persona y una prenda.
+- `perms` y `personal_perms`: permisos disponibles y permisos por persona.
+
+`legajo` se almacena como texto para conservar posibles ceros iniciales. Los
+identificadores de las tablas principales usan `INTEGER PRIMARY KEY`; las
+relaciones que indicaste con varios campos como clave primaria conservan una
+clave compuesta.

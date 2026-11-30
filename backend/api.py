@@ -1,17 +1,26 @@
 import json
 import os
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Optional, Union
 from urllib.parse import parse_qs, unquote, urlparse
 
 from backend.users import (
     UserError,
+    authenticate_user,
     create_user,
+    create_session,
     deactivate_user,
+    delete_session,
+    get_session_user,
+    list_permissions,
     list_ranks,
+    list_user_permissions,
     list_users,
+    SESSION_TTL_SECONDS,
     update_user,
+    update_user_permissions,
 )
 from init_db import DEFAULT_DATABASE, initialize_database
 
@@ -24,11 +33,18 @@ def make_handler(database_path: Path):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
 
-        def _send_json(self, status_code: int, payload: Union[dict, list]) -> None:
+        def _send_json(
+            self,
+            status_code: int,
+            payload: Union[dict, list],
+            set_cookie: Optional[str] = None,
+        ) -> None:
             encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(encoded)))
+            if set_cookie is not None:
+                self.send_header("Set-Cookie", set_cookie)
             self._add_cors_headers()
             self.end_headers()
             self.wfile.write(encoded)
@@ -48,20 +64,56 @@ def make_handler(database_path: Path):
                 raise UserError("El cuerpo debe ser un objeto JSON.")
             return payload
 
+        def _session_token(self) -> str:
+            cookie = SimpleCookie()
+            try:
+                cookie.load(self.headers.get("Cookie", ""))
+            except CookieError:
+                return ""
+            morsel = cookie.get("bomberos_session")
+            return morsel.value if morsel else ""
+
+        def _require_permission(self, permission: str) -> dict[str, Any]:
+            token = self._session_token()
+            user = get_session_user(database_path, token) if token else None
+            if user is None:
+                raise UserError("Debe iniciar sesión para continuar.", 401)
+            if not user["is_admin"] and permission not in user["permissions"]:
+                raise UserError("No tiene permisos para realizar esta acción.", 403)
+            return user
+
         def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._add_cors_headers()
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Credentials", "true")
             self.end_headers()
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             try:
+                if parsed.path == "/api/session":
+                    token = self._session_token()
+                    user = get_session_user(database_path, token) if token else None
+                    if user is None:
+                        raise UserError("Debe iniciar sesión para continuar.", 401)
+                    self._send_json(200, user)
+                    return
                 if parsed.path == "/api/ranks":
+                    self._require_permission("Gestionar usuarios")
                     self._send_json(200, list_ranks(database_path))
                     return
+                if parsed.path == "/api/permissions":
+                    self._require_permission("Gestionar permisos")
+                    self._send_json(200, list_permissions(database_path))
+                    return
+                if parsed.path == "/api/user-permissions":
+                    self._require_permission("Gestionar permisos")
+                    self._send_json(200, list_user_permissions(database_path))
+                    return
                 if parsed.path == "/api/users":
+                    self._require_permission("Gestionar usuarios")
                     query = parse_qs(parsed.query).get("q", [""])[0]
                     self._send_json(200, list_users(database_path, query))
                     return
@@ -70,20 +122,75 @@ def make_handler(database_path: Path):
                 self._send_json(error.status_code, {"error": str(error)})
 
         def do_POST(self) -> None:
-            if urlparse(self.path).path != "/api/users":
+            path = urlparse(self.path).path
+            if path == "/api/login":
+                try:
+                    body = self._body()
+                    legajo = body.get("legajo")
+                    password = body.get("password")
+                    if not isinstance(legajo, str) or not isinstance(password, str):
+                        raise UserError("Ingrese el legajo y la contraseña.")
+                    user = authenticate_user(database_path, legajo, password)
+                    token = create_session(database_path, user["legajo"])
+                    secure_cookie = (
+                        "; Secure"
+                        if os.environ.get("BOMBEROS_COOKIE_SECURE") == "1"
+                        else ""
+                    )
+                    self._send_json(
+                        200,
+                        user,
+                        "bomberos_session={}; Path=/; Max-Age={}{}; HttpOnly; SameSite=Lax".format(
+                            token, SESSION_TTL_SECONDS, secure_cookie
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/logout":
+                token = self._session_token()
+                if token:
+                    delete_session(database_path, token)
+                self._send_json(
+                    200,
+                    {"ok": True},
+                    "bomberos_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+                )
+                return
+            if path != "/api/users":
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
             try:
+                self._require_permission("Gestionar usuarios")
                 self._send_json(201, create_user(database_path, self._body()))
             except UserError as error:
                 self._send_json(error.status_code, {"error": str(error)})
 
         def do_PUT(self) -> None:
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
+            if (
+                len(parts) == 4
+                and parts[:2] == ["api", "users"]
+                and parts[3] == "permissions"
+            ):
+                try:
+                    self._require_permission("Gestionar permisos")
+                    body = self._body()
+                    perm_ids = body.get("perm_ids")
+                    if not isinstance(perm_ids, list):
+                        raise UserError("La lista de permisos no es válida.")
+                    self._send_json(
+                        200,
+                        update_user_permissions(database_path, parts[2], perm_ids),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if len(parts) != 3 or parts[:2] != ["api", "users"]:
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
             try:
+                self._require_permission("Gestionar usuarios")
                 self._send_json(
                     200, update_user(database_path, parts[2], self._body())
                 )
@@ -100,6 +207,7 @@ def make_handler(database_path: Path):
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
             try:
+                self._require_permission("Gestionar usuarios")
                 self._send_json(200, deactivate_user(database_path, parts[2]))
             except UserError as error:
                 self._send_json(error.status_code, {"error": str(error)})

@@ -33,7 +33,27 @@ CREATE TABLE IF NOT EXISTS ropa_tipo (
 CREATE TABLE IF NOT EXISTS proveedor (
     proveedor_id INTEGER PRIMARY KEY,
     nombre TEXT NOT NULL,
-    telefono TEXT
+    telefono TEXT,
+    inactivo INTEGER NOT NULL DEFAULT 0 CHECK (inactivo IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS proveedor_catalogo (
+    catalogo_id INTEGER PRIMARY KEY,
+    proveedor_id INTEGER NOT NULL,
+    nombre TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version > 0),
+    nombre_archivo TEXT NOT NULL,
+    stored_filename TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL,
+    tamano_bytes INTEGER NOT NULL CHECK (tamano_bytes > 0),
+    subido_por TEXT NOT NULL,
+    subido_por_nombre TEXT NOT NULL,
+    fecha_carga TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (proveedor_id, nombre COLLATE NOCASE, version),
+    FOREIGN KEY (proveedor_id) REFERENCES proveedor (proveedor_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    FOREIGN KEY (subido_por) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS ropa_stock (
@@ -162,6 +182,8 @@ CREATE INDEX IF NOT EXISTS idx_ropa_stock_ropatipo_id
     ON ropa_stock (ropatipo_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_stock_proveedor_id
     ON ropa_stock (proveedor_id);
+CREATE INDEX IF NOT EXISTS idx_proveedor_catalogo_proveedor_id
+    ON proveedor_catalogo (proveedor_id, nombre, version);
 CREATE INDEX IF NOT EXISTS idx_ropa_historial_ropa_id
     ON ropa_historial (ropa_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_historial_actor_legajo

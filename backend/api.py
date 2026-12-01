@@ -10,13 +10,23 @@ from backend.inventory import (
     create_clothing_category,
     create_clothing_item,
     create_clothing_items,
+    create_provider,
     deactivate_clothing_item,
+    deactivate_provider,
     list_clothing_categories,
     list_clothing_history,
     list_clothing_items,
     list_clothing_states,
+    list_providers,
     mark_clothing_items_printed,
+    update_provider,
     update_clothing_item,
+)
+from backend.provider_catalogs import (
+    MAX_CATALOG_SIZE_BYTES,
+    list_provider_catalogs,
+    read_provider_catalog,
+    save_provider_catalog,
 )
 from backend.users import (
     UserError,
@@ -62,6 +72,26 @@ def make_handler(database_path: Path):
             self.end_headers()
             self.wfile.write(encoded)
 
+        def _send_catalog_file(
+            self, content_type: str, content: bytes
+        ) -> None:
+            extension = {
+                "application/pdf": ".pdf",
+                "image/gif": ".gif",
+                "image/jpeg": ".jpg",
+                "image/png": ".png",
+                "image/webp": ".webp",
+            }[content_type]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Content-Disposition", f'inline; filename="catalogo{extension}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "private, no-store")
+            self._add_cors_headers()
+            self.end_headers()
+            self.wfile.write(content)
+
         def _body(self) -> dict[str, Any]:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -76,6 +106,20 @@ def make_handler(database_path: Path):
             if not isinstance(payload, dict):
                 raise UserError("El cuerpo debe ser un objeto JSON.")
             return payload
+
+        def _binary_body(self, max_bytes: int) -> bytes:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                raise UserError("El tamaño del archivo no es válido.") from None
+            if length < 1:
+                raise UserError("Seleccione un archivo para cargar.")
+            if length > max_bytes:
+                raise UserError("El tamaño máximo por archivo es 50 MB.", 413)
+            content = self.rfile.read(length)
+            if len(content) != length:
+                raise UserError("La carga del archivo quedó incompleta.")
+            return content
 
         def _session_token(self) -> str:
             cookie = SimpleCookie()
@@ -114,6 +158,12 @@ def make_handler(database_path: Path):
                 raise UserError("El identificador de la prenda no es válido.")
             return int(value)
 
+        @staticmethod
+        def _provider_id(value: str) -> int:
+            if not value.isdecimal() or int(value) < 1:
+                raise UserError("El identificador del proveedor no es válido.")
+            return int(value)
+
         def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._add_cors_headers()
@@ -125,6 +175,34 @@ def make_handler(database_path: Path):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             try:
+                parts = [unquote(part) for part in parsed.path.split("/") if part]
+                if (
+                    len(parts) == 6
+                    and parts[:2] == ["api", "providers"]
+                    and parts[3] == "catalogs"
+                    and parts[5] == "file"
+                ):
+                    self._require_permission("Gestionar stock")
+                    metadata, content = read_provider_catalog(
+                        database_path,
+                        self._provider_id(parts[2]),
+                        self._provider_id(parts[4]),
+                    )
+                    self._send_catalog_file(metadata["content_type"], content)
+                    return
+                if (
+                    len(parts) == 4
+                    and parts[:2] == ["api", "providers"]
+                    and parts[3] == "catalogs"
+                ):
+                    self._require_permission("Gestionar stock")
+                    self._send_json(
+                        200,
+                        list_provider_catalogs(
+                            database_path, self._provider_id(parts[2])
+                        ),
+                    )
+                    return
                 if parsed.path == "/api/session":
                     token = self._session_token()
                     user = get_session_user(database_path, token) if token else None
@@ -159,6 +237,10 @@ def make_handler(database_path: Path):
                     self._require_permission("Gestionar stock")
                     self._send_json(200, list_clothing_categories(database_path))
                     return
+                if parsed.path == "/api/providers":
+                    self._require_permission("Gestionar stock")
+                    self._send_json(200, list_providers(database_path))
+                    return
                 if parsed.path == "/api/clothing/states":
                     self._require_permission("Gestionar stock")
                     self._send_json(200, list_clothing_states(database_path))
@@ -176,7 +258,34 @@ def make_handler(database_path: Path):
                 self._send_json(error.status_code, {"error": str(error)})
 
         def do_POST(self) -> None:
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
+            parts = [unquote(part) for part in path.split("/") if part]
+            if (
+                len(parts) == 4
+                and parts[:2] == ["api", "providers"]
+                and parts[3] == "catalogs"
+            ):
+                try:
+                    actor = self._require_permission("Gestionar stock")
+                    query = parse_qs(parsed.query)
+                    catalog_name = query.get("nombre", [""])[0]
+                    original_filename = query.get("filename", [""])[0]
+                    content_type = self.headers.get("Content-Type", "")
+                    content = self._binary_body(MAX_CATALOG_SIZE_BYTES)
+                    result = save_provider_catalog(
+                        database_path,
+                        self._provider_id(parts[2]),
+                        actor["legajo"],
+                        catalog_name,
+                        original_filename,
+                        content_type,
+                        content,
+                    )
+                    self._send_json(201, result)
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if path == "/api/login":
                 try:
                     body = self._body()
@@ -218,6 +327,13 @@ def make_handler(database_path: Path):
                         201,
                         create_clothing_category(database_path, self._body()),
                     )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/providers":
+                try:
+                    self._require_permission("Gestionar stock")
+                    self._send_json(201, create_provider(database_path, self._body()))
                 except UserError as error:
                     self._send_json(error.status_code, {"error": str(error)})
                 return
@@ -272,6 +388,17 @@ def make_handler(database_path: Path):
 
         def do_PUT(self) -> None:
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
+            if len(parts) == 3 and parts[:2] == ["api", "providers"]:
+                try:
+                    self._require_permission("Gestionar stock")
+                    provider_id = self._provider_id(parts[2])
+                    self._send_json(
+                        200,
+                        update_provider(database_path, provider_id, self._body()),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if (
                 len(parts) == 4
                 and parts[:3] == ["api", "clothing", "items"]
@@ -326,6 +453,20 @@ def make_handler(database_path: Path):
 
         def do_PATCH(self) -> None:
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
+            if (
+                len(parts) == 4
+                and parts[:2] == ["api", "providers"]
+                and parts[3] == "deactivate"
+            ):
+                try:
+                    self._require_permission("Gestionar stock")
+                    provider_id = self._provider_id(parts[2])
+                    self._send_json(
+                        200, deactivate_provider(database_path, provider_id)
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if (
                 len(parts) == 5
                 and parts[:3] == ["api", "clothing", "items"]

@@ -60,6 +60,17 @@ def _ensure_inventory_columns(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE ropa_stock ADD COLUMN fecha_impresion TEXT")
 
 
+def _ensure_provider_columns(connection: sqlite3.Connection) -> None:
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(proveedor)")
+    }
+    if "inactivo" not in columns:
+        connection.execute(
+            "ALTER TABLE proveedor ADD COLUMN inactivo INTEGER NOT NULL DEFAULT 0 "
+            "CHECK (inactivo IN (0, 1))"
+        )
+
+
 def initialize_database(database_path: Path) -> None:
     schema = SCHEMA_FILE.read_text(encoding="utf-8")
     database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,6 +80,7 @@ def initialize_database(database_path: Path) -> None:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(schema)
         _ensure_inventory_columns(connection)
+        _ensure_provider_columns(connection)
         connection.executemany(
             "INSERT OR IGNORE INTO rango (nombre) VALUES (?)",
             ((rank,) for rank in DEFAULT_RANKS),

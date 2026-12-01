@@ -63,9 +63,9 @@ interfaz. El cierre de sesión invalida la sesión. En instalaciones detrás de
 HTTPS, configura `BOMBEROS_COOKIE_SECURE=1` en el proceso de la API para marcar
 la cookie como `Secure`.
 La ruta `/` siempre muestra el inicio de sesión. Después de ingresar, las
-secciones están disponibles en `/users`, `/permissions`, `/inventory` y
-`/history`; el menú lateral y el historial del navegador permiten navegar
-entre ellas mientras la sesión siga activa.
+secciones están disponibles en `/users`, `/permissions`, `/inventory`,
+`/providers` y `/history`; el menú lateral y el historial del navegador
+permiten navegar entre ellas mientras la sesión siga activa.
 
 La gestión de usuarios permite combinar búsqueda con filtros de estado, reserva
 y rango. La sección **Historial** registra altas, modificaciones, bajas y
@@ -77,9 +77,19 @@ La sección de permisos muestra los permisos predefinidos del sistema con su
 nombre y descripción. Desde ella el administrador puede asignar o retirar
 permisos a usuarios activos sin modificar ni crear permisos.
 
+La sección **Proveedores** permite dar de alta, modificar y dar de baja
+proveedores, así como guardar catálogos PDF o imágenes (PNG, JPEG, GIF o WebP)
+de hasta 50 MB. Los archivos se guardan en la carpeta `provider_catalogs`,
+junto a la base de datos. Cada carga con el mismo nombre de catálogo crea una
+nueva versión y conserva las anteriores; pueden visualizarse desde el detalle
+del proveedor junto con la fecha y el usuario que las cargó.
+
 La sección **Gestión de stock** permite crear categorías con nombre e iniciales,
-cargar prendas, modificar su estado y fechas de garantía/vencimiento, darlas de
-baja y consultar el historial. El serial se asigna secuencialmente por
+cargar prendas, modificar su estado, proveedor y fechas de garantía/vencimiento,
+darlas de baja y consultar el historial. El proveedor es opcional, puede
+asignarse a todo un lote y queda registrado en los datos e historial de cada
+prenda. Un proveedor dado de baja permanece asociado al stock histórico, pero
+no puede asignarse a nuevas prendas. El serial se asigna secuencialmente por
 categoría (por ejemplo, `CA-1`, `CA-2`) y no se reutiliza al dar de baja una
 prenda. Cada alta, modificación o baja guarda el usuario de sesión que realizó
 el movimiento y los datos anteriores/nuevos. Los estados iniciales son
@@ -106,6 +116,8 @@ python -m unittest discover -s tests
 - `personal` y `rango`: personal y sus rangos.
 - `ropa_stock`, `ropa_estado`, `ropa_tipo` y `proveedor`: inventario de ropa y
   sus catálogos.
+- `proveedor_catalogo`: metadatos y versiones de catálogos adjuntos; los
+  archivos se almacenan en disco junto a la base de datos.
 - `ropa_personal`: historial de asignaciones de ropa al personal.
 - `ropa_historial`: auditoría de altas, modificaciones y bajas del stock.
 - `ropa_comentario`: comentarios asociados a una persona y una prenda.

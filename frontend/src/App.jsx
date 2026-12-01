@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const emptyForm = {
   legajo: "",
@@ -10,6 +10,7 @@ const emptyForm = {
 };
 
 const RECENTLY_LOADED_DAYS = 7;
+const MAX_PROVIDER_FILE_BYTES = 50 * 1024 * 1024;
 
 function wasRecentlyLoaded(item) {
   if (!item.fecha_carga) return false;
@@ -30,6 +31,31 @@ async function request(path, options) {
   const result = await response.json();
   if (!response.ok) {
     const error = new Error(result.error || "No se pudo completar la solicitud.");
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+
+async function uploadRequest(path, file) {
+  const extension = file.name.split(".").pop()?.toLocaleLowerCase();
+  const fallbackTypes = {
+    pdf: "application/pdf",
+    gif: "image/gif",
+    jpeg: "image/jpeg",
+    jpg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+  };
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": file.type || fallbackTypes[extension] || "application/octet-stream" },
+    body: file,
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    const error = new Error(result.error || "No se pudo cargar el archivo.");
     error.status = response.status;
     throw error;
   }
@@ -518,9 +544,330 @@ function PermissionsSection() {
   );
 }
 
+function ProvidersSection() {
+  const fileInputRef = useRef(null);
+  const catalogNameInputRef = useRef(null);
+  const [providers, setProviders] = useState([]);
+  const [catalogs, setCatalogs] = useState([]);
+  const [providerForm, setProviderForm] = useState({ nombre: "", telefono: "" });
+  const [catalogName, setCatalogName] = useState("");
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedProviderId, setSelectedProviderId] = useState(null);
+  const [editingProviderId, setEditingProviderId] = useState(null);
+  const [viewingCatalog, setViewingCatalog] = useState(null);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    request("/api/providers")
+      .then((result) => {
+        if (active) {
+          setProviders(result);
+          setError("");
+        }
+      })
+      .catch((cause) => {
+        if (active) setError(cause.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedProviderId) {
+      setCatalogs([]);
+      return undefined;
+    }
+    let active = true;
+    setCatalogLoading(true);
+    request(`/api/providers/${selectedProviderId}/catalogs`)
+      .then((result) => {
+        if (active) {
+          setCatalogs(result);
+          setError("");
+        }
+      })
+      .catch((cause) => {
+        if (active) setError(cause.message);
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedProviderId, catalogRefresh]);
+
+  useEffect(() => {
+    if (!viewingCatalog) return undefined;
+    function closeOnEscape(event) {
+      if (event.key === "Escape") setViewingCatalog(null);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [viewingCatalog]);
+
+  const selectedProvider = providers.find(
+    (provider) => provider.proveedor_id === selectedProviderId,
+  );
+  const catalogGroups = catalogs.reduce((groups, catalog) => {
+    const group = groups.find(
+      (entry) => entry.nombre.toLocaleLowerCase() === catalog.nombre.toLocaleLowerCase(),
+    );
+    if (group) group.versiones.push(catalog);
+    else groups.push({ nombre: catalog.nombre, versiones: [catalog] });
+    return groups;
+  }, []);
+
+  function beginCreateProvider() {
+    setEditingProviderId(null);
+    setProviderForm({ nombre: "", telefono: "" });
+    setError("");
+    setNotice("");
+  }
+
+  function beginEditProvider(provider) {
+    setEditingProviderId(provider.proveedor_id);
+    setProviderForm({
+      nombre: provider.nombre,
+      telefono: provider.telefono || "",
+    });
+    setError("");
+    setNotice("");
+  }
+
+  function cancelProviderEdit() {
+    setEditingProviderId(null);
+    setProviderForm({ nombre: "", telefono: "" });
+  }
+
+  async function saveProvider(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await request(
+        editingProviderId ? `/api/providers/${editingProviderId}` : "/api/providers",
+        {
+          method: editingProviderId ? "PUT" : "POST",
+          body: JSON.stringify(providerForm),
+        },
+      );
+      setProviders((current) => {
+        const updated = editingProviderId
+          ? current.map((provider) => provider.proveedor_id === saved.proveedor_id ? saved : provider)
+          : [...current, saved];
+        return updated.sort((a, b) => a.nombre.localeCompare(b.nombre));
+      });
+      setNotice(editingProviderId
+        ? `Proveedor ${saved.nombre} modificado.`
+        : `Proveedor ${saved.nombre} creado.`);
+      cancelProviderEdit();
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deactivateProvider(provider) {
+    if (!window.confirm(`¿Dar de baja al proveedor ${provider.nombre}?`)) return;
+    setError("");
+    setNotice("");
+    try {
+      const updated = await request(
+        `/api/providers/${provider.proveedor_id}/deactivate`,
+        { method: "PATCH" },
+      );
+      setProviders((current) => current.map((existing) => existing.proveedor_id === updated.proveedor_id ? updated : existing));
+      setNotice(`Proveedor ${provider.nombre} dado de baja.`);
+      if (editingProviderId === provider.proveedor_id) cancelProviderEdit();
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function uploadCatalog(event) {
+    event.preventDefault();
+    if (!selectedProvider || !selectedFile) {
+      setError("Seleccione un proveedor y un archivo para continuar.");
+      return;
+    }
+    if (selectedFile.size > MAX_PROVIDER_FILE_BYTES) {
+      setError("El tamaño máximo por archivo es 50 MB.");
+      return;
+    }
+    const query = new URLSearchParams({
+      nombre: catalogName,
+      filename: selectedFile.name,
+    });
+    setUploading(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await uploadRequest(
+        `/api/providers/${selectedProvider.proveedor_id}/catalogs?${query}`,
+        selectedFile,
+      );
+      setCatalogName(saved.nombre);
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setViewingCatalog(null);
+      setCatalogRefresh((current) => current + 1);
+      setNotice(`Catálogo ${saved.nombre} guardado como versión ${saved.version}.`);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function viewCatalog(catalog) {
+    setViewingCatalog(catalog);
+  }
+
+  function prepareCatalogVersion(name) {
+    setCatalogName(name);
+    catalogNameInputRef.current?.focus();
+  }
+
+  return (
+    <div className="content-stack">
+      {(error || notice) && (
+        <div className={`feedback ${error ? "feedback-error" : "feedback-success"}`} role={error ? "alert" : "status"}>
+          {error || notice}
+        </div>
+      )}
+      <section className="panel inventory-panel">
+        <div className="section-heading inventory-heading">
+          <div><p className="eyebrow">Directorio</p><h2>Proveedores</h2></div>
+          <span className="count-badge">{providers.filter((provider) => !provider.inactivo).length} activos</span>
+        </div>
+        <form className="provider-form" onSubmit={saveProvider}>
+          <label>Nombre<input value={providerForm.nombre} onChange={(event) => setProviderForm({ ...providerForm, nombre: event.target.value })} placeholder="Ej.: Proveedor de uniformes" required /></label>
+          <label><span>Teléfono <span className="field-note">(opcional)</span></span><input type="tel" value={providerForm.telefono} onChange={(event) => setProviderForm({ ...providerForm, telefono: event.target.value })} placeholder="Teléfono de contacto" /></label>
+          <div className="provider-form-actions">
+            <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Guardando…" : editingProviderId ? "Guardar cambios" : "Crear proveedor"}</button>
+            {editingProviderId && <button className="button button-quiet" type="button" onClick={cancelProviderEdit}>Cancelar</button>}
+          </div>
+        </form>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>Proveedor</th><th>Teléfono</th><th>Estado</th><th>Catálogos</th><th><span className="sr-only">Acciones</span></th></tr></thead>
+            <tbody>
+              {providers.map((provider) => (
+                <tr key={provider.proveedor_id} className={provider.inactivo ? "row-inactive" : ""}>
+                  <td className="person-name">{provider.nombre}</td>
+                  <td>{provider.telefono || "—"}</td>
+                  <td><span className={`status-pill ${provider.inactivo ? "status-inactive" : "status-active"}`}><span className="status-dot" />{provider.inactivo ? "Baja" : "Activo"}</span></td>
+                  <td><button className="text-button" type="button" onClick={() => { setSelectedProviderId(provider.proveedor_id); setViewingCatalog(null); }}>Ver catálogos</button></td>
+                  <td className="actions-cell">{!provider.inactivo && <><button className="text-button" type="button" onClick={() => beginEditProvider(provider)}>Modificar</button><button className="text-button text-danger" type="button" onClick={() => deactivateProvider(provider)}>Dar de baja</button></>}</td>
+                </tr>
+              ))}
+              {!loading && !providers.length && <tr><td className="empty-state" colSpan="5">Todavía no hay proveedores registrados.</td></tr>}
+              {loading && <tr><td className="empty-state" colSpan="5">Cargando proveedores…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {selectedProvider && (
+        <section className="panel inventory-panel provider-catalog-panel">
+          <div className="section-heading inventory-heading">
+            <div><p className="eyebrow">Catálogos del proveedor</p><h2>{selectedProvider.nombre}</h2></div>
+            <span className={`status-pill ${selectedProvider.inactivo ? "status-inactive" : "status-active"}`}><span className="status-dot" />{selectedProvider.inactivo ? "Proveedor dado de baja" : "Proveedor activo"}</span>
+          </div>
+          <form className="catalog-upload-form" onSubmit={uploadCatalog}>
+            <label>Nombre del catálogo<input ref={catalogNameInputRef} value={catalogName} onChange={(event) => setCatalogName(event.target.value)} maxLength="150" placeholder="Ej.: Catálogo general 2026" required /></label>
+            <label>Archivo PDF o imagen<input ref={fileInputRef} type="file" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,application/pdf,image/png,image/jpeg,image/gif,image/webp" onChange={(event) => setSelectedFile(event.target.files?.[0] || null)} required /></label>
+            <button className="button button-primary" type="submit" disabled={uploading || selectedProvider.inactivo}>{uploading ? "Subiendo…" : "Subir nueva versión"}</button>
+          </form>
+          <p className="permission-help">Máximo 50 MB. Cada carga con el mismo nombre genera una versión nueva; las versiones anteriores se conservan. Se admiten PDF, PNG, JPEG, GIF y WebP.</p>
+          {selectedProvider.inactivo && <p className="muted-state">Este proveedor está dado de baja. Se pueden consultar sus catálogos anteriores, pero no cargar nuevas versiones.</p>}
+
+          {catalogLoading ? <p className="muted-state">Cargando catálogos…</p> : (
+            <div className="catalog-groups">
+              {catalogGroups.map((group) => (
+                <article className="catalog-group" key={group.nombre}>
+                  <div className="catalog-group-heading">
+                    <div><h3>{group.nombre}</h3><span className="catalog-current">Versión vigente: {group.versiones[0].version}</span></div>
+                    <div className="catalog-group-actions">
+                      {!selectedProvider.inactivo && <button className="button button-quiet" type="button" onClick={() => prepareCatalogVersion(group.nombre)}>Subir nueva versión</button>}
+                      <button className="button button-quiet" type="button" onClick={() => viewCatalog(group.versiones[0])}>Visualizar vigente</button>
+                    </div>
+                  </div>
+                  <p className="catalog-meta">{group.versiones[0].nombre_archivo} · {Math.ceil(group.versiones[0].tamano_bytes / 1024)} KB · {group.versiones[0].fecha_carga} · Cargado por {group.versiones[0].actor_nombre}</p>
+                  {group.versiones.length > 1 && (
+                    <details className="catalog-versions">
+                      <summary>Historial de versiones ({group.versiones.length})</summary>
+                      <div className="catalog-version-list">
+                        {group.versiones.map((catalog) => (
+                          <div className="catalog-version" key={catalog.catalogo_id}>
+                            <span><strong>Versión {catalog.version}</strong>{catalog.vigente && <small className="catalog-current">Vigente</small>}<small>{catalog.nombre_archivo} · {catalog.fecha_carga} · {catalog.actor_nombre}</small></span>
+                            <button className="text-button" type="button" onClick={() => viewCatalog(catalog)}>Visualizar</button>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </article>
+              ))}
+              {!catalogs.length && <p className="empty-state">Todavía no hay catálogos cargados para este proveedor.</p>}
+            </div>
+          )}
+
+          {viewingCatalog && (
+            <div className="catalog-viewer-backdrop" role="presentation">
+              <section className="catalog-viewer-dialog" role="dialog" aria-modal="true" aria-labelledby="catalog-viewer-title">
+                <header className="catalog-viewer-toolbar">
+                  <div className="catalog-viewer-heading">
+                    <strong id="catalog-viewer-title">{viewingCatalog.nombre}</strong>
+                    <small>Versión {viewingCatalog.version} · {viewingCatalog.nombre_archivo}</small>
+                  </div>
+                  <div className="catalog-viewer-controls">
+                    <a className="text-button" href={`/api/providers/${selectedProvider.proveedor_id}/catalogs/${viewingCatalog.catalogo_id}/file`} target="_blank" rel="noreferrer">Abrir en otra pestaña</a>
+                    <button className="button button-quiet" type="button" onClick={() => setViewingCatalog(null)}>Cerrar</button>
+                  </div>
+                </header>
+                <div className="catalog-viewer-content">
+                  {viewingCatalog.content_type.startsWith("image/") ? (
+                    <img
+                      className="catalog-image-preview"
+                      src={`/api/providers/${selectedProvider.proveedor_id}/catalogs/${viewingCatalog.catalogo_id}/file`}
+                      alt={`${viewingCatalog.nombre}, versión ${viewingCatalog.version}`}
+                    />
+                  ) : (
+                    <iframe
+                      className="catalog-pdf-preview"
+                      title={`Catálogo ${viewingCatalog.nombre}, versión ${viewingCatalog.version}`}
+                      src={`/api/providers/${selectedProvider.proveedor_id}/catalogs/${viewingCatalog.catalogo_id}/file#view=FitH`}
+                    />
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
 function InventorySection() {
   const [tab, setTab] = useState("items");
   const [categories, setCategories] = useState([]);
+  const [providers, setProviders] = useState([]);
   const [states, setStates] = useState([]);
   const [items, setItems] = useState([]);
   const [history, setHistory] = useState([]);
@@ -530,6 +877,7 @@ function InventorySection() {
   const [categoryForm, setCategoryForm] = useState({ nombre: "", iniciales: "" });
   const [form, setForm] = useState({
     ropatipo_id: "",
+    proveedor_id: "",
     estado_id: "",
     fecha_garantia: "",
     fecha_vencimiento: "",
@@ -548,7 +896,8 @@ function InventorySection() {
     const matchesSearch = !search
       || item.serial.toLocaleLowerCase().includes(search)
       || item.categoria.toLocaleLowerCase().includes(search)
-      || item.estado.toLocaleLowerCase().includes(search);
+      || item.estado.toLocaleLowerCase().includes(search)
+      || (item.proveedor || "").toLocaleLowerCase().includes(search);
     const matchesCategory = !categoryFilter
       || item.ropatipo_id === Number(categoryFilter);
     const matchesState = !stateFilter
@@ -566,13 +915,15 @@ function InventorySection() {
   async function loadInventory() {
     setLoading(true);
     try {
-      const [categoryList, stateList, itemList, historyList] = await Promise.all([
+      const [categoryList, providerList, stateList, itemList, historyList] = await Promise.all([
         request("/api/clothing/categories"),
+        request("/api/providers"),
         request("/api/clothing/states"),
         request("/api/clothing/items"),
         request("/api/clothing/history"),
       ]);
       setCategories(categoryList);
+      setProviders(providerList);
       setStates(stateList);
       setItems(itemList);
       setHistory(historyList);
@@ -594,6 +945,7 @@ function InventorySection() {
     );
     setForm({
       ropatipo_id: categories[0]?.ropatipo_id ?? "",
+      proveedor_id: "",
       estado_id: availableState?.estado_id ?? states[0]?.estado_id ?? "",
       fecha_garantia: "",
       fecha_vencimiento: "",
@@ -608,6 +960,7 @@ function InventorySection() {
     setEditingId(item.ropa_id);
     setForm({
       ropatipo_id: item.ropatipo_id,
+      proveedor_id: item.proveedor_id ?? "",
       estado_id: item.estado_id,
       fecha_garantia: item.fecha_garantia || "",
       fecha_vencimiento: item.fecha_vencimiento || "",
@@ -650,6 +1003,7 @@ function InventorySection() {
     setNotice("");
     const payload = {
       estado_id: Number(form.estado_id),
+      proveedor_id: form.proveedor_id ? Number(form.proveedor_id) : null,
       fecha_garantia: form.fecha_garantia,
       fecha_vencimiento: form.fecha_vencimiento,
     };
@@ -806,6 +1160,16 @@ function InventorySection() {
                     {categories.map((category) => <option key={category.ropatipo_id} value={category.ropatipo_id}>{category.nombre} ({category.iniciales})</option>)}
                   </select>
                 </label>
+                <label>Proveedor
+                  <select value={form.proveedor_id} onChange={(event) => setForm({ ...form, proveedor_id: event.target.value })}>
+                    <option value="">Sin proveedor</option>
+                    {providers.filter((provider) => !provider.inactivo || provider.proveedor_id === Number(form.proveedor_id)).map((provider) => (
+                      <option key={provider.proveedor_id} value={provider.proveedor_id} disabled={provider.inactivo}>
+                        {provider.nombre}{provider.inactivo ? " (dado de baja)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <label>Estado
                   <select value={form.estado_id} onChange={(event) => setForm({ ...form, estado_id: event.target.value })} required>
                     {states.map((state) => <option key={state.estado_id} value={state.estado_id}>{state.nombre}</option>)}
@@ -858,13 +1222,13 @@ function InventorySection() {
               <table>
                 <thead><tr>
                   <th><input type="checkbox" aria-label="Seleccionar todas las prendas visibles" checked={allFilteredSelected} onChange={(event) => toggleVisibleItems(event.target.checked)} /></th>
-                  <th>Serial</th><th>Categoría</th><th>Estado</th><th>Garantía</th><th>Vencimiento</th><th>Situación</th><th>Etiquetas</th><th><span className="sr-only">Acciones</span></th>
+                  <th>Serial</th><th>Categoría</th><th>Proveedor</th><th>Estado</th><th>Garantía</th><th>Vencimiento</th><th>Situación</th><th>Etiquetas</th><th><span className="sr-only">Acciones</span></th>
                 </tr></thead>
                 <tbody>
                   {filteredItems.map((item) => (
                     <tr key={item.ropa_id} className={item.inactivo ? "row-inactive" : ""}>
                       <td><input type="checkbox" aria-label={`Seleccionar etiqueta ${item.serial}`} checked={selectedIds.includes(item.ropa_id)} disabled={item.inactivo} onChange={(event) => toggleItemSelection(item.ropa_id, event.target.checked)} /></td>
-                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.estado}</td>
+                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.proveedor || "—"}{item.proveedor_inactivo && <small className="table-subtext">Proveedor dado de baja</small>}</td><td>{item.estado}</td>
                       <td>{item.fecha_garantia || "—"}</td><td>{item.fecha_vencimiento || "—"}</td>
                       <td><span className={`status-pill ${item.inactivo ? "status-inactive" : "status-active"}`}><span className="status-dot" />{item.inactivo ? "Baja" : "Activa"}</span></td>
                       <td className="stock-flags">
@@ -874,8 +1238,8 @@ function InventorySection() {
                       <td className="actions-cell">{!item.inactivo && <><button className="text-button" type="button" onClick={() => beginEditItem(item)}>Modificar</button><button className="text-button text-danger" type="button" onClick={() => deactivateItem(item)}>Dar de baja</button></>}</td>
                     </tr>
                   ))}
-                  {!loading && !filteredItems.length && <tr><td className="empty-state" colSpan="9">{items.length && hasActiveFilters ? "No hay prendas que coincidan con la búsqueda y los filtros." : "Todavía no hay prendas cargadas."}</td></tr>}
-                  {loading && <tr><td className="empty-state" colSpan="9">Cargando stock…</td></tr>}
+                  {!loading && !filteredItems.length && <tr><td className="empty-state" colSpan="10">{items.length && hasActiveFilters ? "No hay prendas que coincidan con la búsqueda y los filtros." : "Todavía no hay prendas cargadas."}</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan="10">Cargando stock…</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -946,11 +1310,21 @@ export default function App() {
     window.location.pathname === "/permissions"
       ? "permissions"
       : window.location.pathname === "/inventory" ? "inventory"
-        : window.location.pathname === "/history" ? "history" : "users",
+        : window.location.pathname === "/history" ? "history"
+          : window.location.pathname === "/providers" ? "providers" : "users",
   );
   const [mobileMenu, setMobileMenu] = useState(false);
   const [sessionError, setSessionError] = useState("");
   const [logoutError, setLogoutError] = useState("");
+
+  useEffect(() => {
+    if (!mobileMenu) return undefined;
+    function closeOnEscape(event) {
+      if (event.key === "Escape") setMobileMenu(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobileMenu]);
 
   useEffect(() => {
     function handlePopState() {
@@ -959,7 +1333,8 @@ export default function App() {
       setSession(currentPath === "/" ? null : undefined);
       setActiveSection(currentPath === "/permissions" ? "permissions"
         : currentPath === "/inventory" ? "inventory"
-          : currentPath === "/history" ? "history" : "users");
+          : currentPath === "/history" ? "history"
+            : currentPath === "/providers" ? "providers" : "users");
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -970,7 +1345,7 @@ export default function App() {
       setSession(null);
       return;
     }
-    if (path !== "/users" && path !== "/permissions" && path !== "/inventory" && path !== "/history") {
+    if (path !== "/users" && path !== "/permissions" && path !== "/inventory" && path !== "/history" && path !== "/providers") {
       window.history.replaceState({}, "", "/");
       setPath("/");
       setSession(null);
@@ -988,7 +1363,8 @@ export default function App() {
           const routeAllowed = path === "/users"
             ? canManageUsers
             : path === "/permissions" ? canManagePermissions
-              : path === "/inventory" ? canManageStock : canViewHistory;
+              : path === "/inventory" || path === "/providers" ? canManageStock
+                : canViewHistory;
           if (routeAllowed) {
             setSession(user);
           } else if (canManageUsers) {
@@ -1030,7 +1406,8 @@ export default function App() {
     const destination = section === "permissions"
       ? "/permissions"
       : section === "inventory" ? "/inventory"
-        : section === "history" ? "/history" : "/users";
+        : section === "history" ? "/history"
+          : section === "providers" ? "/providers" : "/users";
     window.history.pushState({}, "", destination);
     setPath(destination);
     setActiveSection(section);
@@ -1085,29 +1462,32 @@ export default function App() {
   const hasActiveSectionAccess = activeSection === "users"
     ? canManageUsers
     : activeSection === "permissions" ? canManagePermissions
-      : activeSection === "inventory" ? canManageStock : canViewHistory;
+      : activeSection === "history" ? canViewHistory : canManageStock;
   const sectionTitles = {
     users: "Gestión de usuarios",
     permissions: "Gestión de permisos",
     inventory: "Gestión de stock",
     history: "Historial de gestión",
+    providers: "Gestión de proveedores",
   };
 
   return (
     <div className="app-layout">
+      {mobileMenu && <button className="sidebar-backdrop" type="button" aria-label="Cerrar menú" onClick={() => setMobileMenu(false)} />}
       <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
         <div className="sidebar-brand"><div className="brand-mark brand-mark-small" aria-hidden="true">B</div><div><strong>Bomberos</strong><small>Administración</small></div></div>
-        <nav className="side-nav" aria-label="Navegación principal">
+        <nav id="primary-navigation" className="side-nav" aria-label="Navegación principal">
           {canManageUsers && <button className={`nav-item ${activeSection === "users" ? "active" : ""}`} type="button" onClick={() => navigateToSection("users")}><span aria-hidden="true">P</span>Gestión de usuarios</button>}
           {canManagePermissions && <button className={`nav-item ${activeSection === "permissions" ? "active" : ""}`} type="button" onClick={() => navigateToSection("permissions")}><span aria-hidden="true">C</span>Gestión de permisos</button>}
           {canViewHistory && <button className={`nav-item ${activeSection === "history" ? "active" : ""}`} type="button" onClick={() => navigateToSection("history")}><span aria-hidden="true">H</span>Historial</button>}
           {canManageStock && <button className={`nav-item ${activeSection === "inventory" ? "active" : ""}`} type="button" onClick={() => navigateToSection("inventory")}><span aria-hidden="true">R</span>Gestión de stock</button>}
+          {canManageStock && <button className={`nav-item ${activeSection === "providers" ? "active" : ""}`} type="button" onClick={() => navigateToSection("providers")}><span aria-hidden="true">V</span>Proveedores</button>}
         </nav>
         <div className="sidebar-user"><div className="permission-avatar">{session.nombres.charAt(0)}{session.apellidos.charAt(0)}</div><div><strong>{session.nombres} {session.apellidos}</strong><small>{session.legajo}</small></div><button type="button" onClick={logout} title="Cerrar sesión">Salir</button></div>
       </aside>
       <main className="workspace">
         <header className="workspace-header">
-          <button className="mobile-menu" type="button" onClick={() => setMobileMenu((current) => !current)} aria-label="Abrir menú">☰</button>
+          <button className="mobile-menu" type="button" onClick={() => setMobileMenu((current) => !current)} aria-label={mobileMenu ? "Cerrar menú" : "Abrir menú"} aria-expanded={mobileMenu} aria-controls="primary-navigation">☰</button>
           <div><p className="eyebrow">Administración</p><h1>{sectionTitles[activeSection]}</h1></div>
         </header>
         {logoutError && <div className="feedback feedback-error" role="alert">{logoutError}</div>}
@@ -1115,7 +1495,8 @@ export default function App() {
           ? activeSection === "users"
             ? <UsersSection />
             : activeSection === "permissions" ? <PermissionsSection />
-              : activeSection === "inventory" ? <InventorySection /> : <UserHistorySection />
+              : activeSection === "inventory" ? <InventorySection />
+                : activeSection === "providers" ? <ProvidersSection /> : <UserHistorySection />
           : <section className="panel permission-editor"><h2>Sin permisos asignados</h2><p className="muted-state">Contacte a un administrador para solicitar acceso.</p></section>}
       </main>
     </div>

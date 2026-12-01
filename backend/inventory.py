@@ -57,10 +57,13 @@ def _item_row(connection: sqlite3.Connection, ropa_id: int) -> sqlite3.Row:
         SELECT s.ropa_id, s.serial, s.ropatipo_id, t.nombre AS categoria,
                t.iniciales, s.estado_id, e.nombre AS estado, s.inactivo,
                s.fecha_garantia, s.fecha_vencimiento, s.fecha_inactivo,
-               s.fecha_carga, s.impreso, s.fecha_impresion
+               s.fecha_carga, s.impreso, s.fecha_impresion, s.proveedor_id,
+               p.nombre AS proveedor, p.telefono AS proveedor_telefono,
+               p.inactivo AS proveedor_inactivo
         FROM ropa_stock AS s
         JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
         JOIN ropa_estado AS e ON e.estado_id = s.estado_id
+        LEFT JOIN proveedor AS p ON p.proveedor_id = s.proveedor_id
         WHERE s.ropa_id = ?
         """,
         (ropa_id,),
@@ -83,6 +86,8 @@ def _snapshot(row: sqlite3.Row) -> dict[str, Any]:
         "fecha_carga": row["fecha_carga"],
         "impreso": bool(row["impreso"]),
         "fecha_impresion": row["fecha_impresion"],
+        "proveedor_id": row["proveedor_id"],
+        "proveedor": row["proveedor"],
     }
 
 
@@ -168,6 +173,93 @@ def create_clothing_category(
     )
 
 
+def _provider_fields(data: dict[str, Any]) -> tuple[str, Optional[str]]:
+    name = data.get("nombre")
+    if not isinstance(name, str) or not name.strip():
+        raise UserError("El nombre del proveedor es obligatorio.")
+    phone = data.get("telefono", "")
+    if phone is None:
+        phone = ""
+    if not isinstance(phone, str):
+        raise UserError("El teléfono del proveedor no es válido.")
+    return name.strip(), phone.strip() or None
+
+
+def _provider_row(
+    connection: sqlite3.Connection, provider_id: int
+) -> sqlite3.Row:
+    row = connection.execute(
+        """
+        SELECT proveedor_id, nombre, telefono, inactivo
+        FROM proveedor
+        WHERE proveedor_id = ?
+        """,
+        (provider_id,),
+    ).fetchone()
+    if row is None:
+        raise UserError("No se encontró el proveedor solicitado.", 404)
+    return row
+
+
+def _provider_dict(row: sqlite3.Row) -> dict[str, Any]:
+    provider = dict(row)
+    provider["inactivo"] = bool(provider["inactivo"])
+    return provider
+
+
+def list_providers(database_path: Path) -> list[dict[str, Any]]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT proveedor_id, nombre, telefono, inactivo
+            FROM proveedor
+            ORDER BY nombre COLLATE NOCASE, proveedor_id
+            """
+        ).fetchall()
+    return [_provider_dict(row) for row in rows]
+
+
+def create_provider(database_path: Path, data: dict[str, Any]) -> dict[str, Any]:
+    name, phone = _provider_fields(data)
+    with _connection(database_path) as connection:
+        cursor = connection.execute(
+            "INSERT INTO proveedor (nombre, telefono) VALUES (?, ?)",
+            (name, phone),
+        )
+        return _provider_dict(_provider_row(connection, cursor.lastrowid))
+
+
+def update_provider(
+    database_path: Path, provider_id: int, data: dict[str, Any]
+) -> dict[str, Any]:
+    name, phone = _provider_fields(data)
+    with _connection(database_path) as connection:
+        provider = _provider_row(connection, provider_id)
+        if provider["inactivo"]:
+            raise UserError("No se puede modificar un proveedor dado de baja.", 409)
+        connection.execute(
+            """
+            UPDATE proveedor
+            SET nombre = ?, telefono = ?
+            WHERE proveedor_id = ?
+            """,
+            (name, phone, provider_id),
+        )
+        return _provider_dict(_provider_row(connection, provider_id))
+
+
+def deactivate_provider(database_path: Path, provider_id: int) -> dict[str, Any]:
+    with _connection(database_path) as connection:
+        provider = _provider_row(connection, provider_id)
+        if provider["inactivo"]:
+            raise UserError("El proveedor ya está dado de baja.", 409)
+        connection.execute(
+            "UPDATE proveedor SET inactivo = 1 WHERE proveedor_id = ?",
+            (provider_id,),
+        )
+        return _provider_dict(_provider_row(connection, provider_id))
+
+
 def list_clothing_states(database_path: Path) -> list[dict[str, Any]]:
     with _connection(database_path) as connection:
         rows = connection.execute(
@@ -193,10 +285,13 @@ def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
             SELECT s.ropa_id, s.serial, s.ropatipo_id, t.nombre AS categoria,
                    s.estado_id, e.nombre AS estado, s.inactivo,
                    s.fecha_garantia, s.fecha_vencimiento, s.fecha_inactivo,
-                   s.fecha_carga, s.impreso, s.fecha_impresion
+                   s.fecha_carga, s.impreso, s.fecha_impresion, s.proveedor_id,
+                   p.nombre AS proveedor, p.telefono AS proveedor_telefono,
+                   p.inactivo AS proveedor_inactivo
             FROM ropa_stock AS s
             JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
             JOIN ropa_estado AS e ON e.estado_id = s.estado_id
+            LEFT JOIN proveedor AS p ON p.proveedor_id = s.proveedor_id
             ORDER BY t.nombre COLLATE NOCASE, s.serial
             """
         ).fetchall()
@@ -205,6 +300,8 @@ def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
         item = dict(row)
         item["inactivo"] = bool(item["inactivo"])
         item["impreso"] = bool(item["impreso"])
+        if item["proveedor_inactivo"] is not None:
+            item["proveedor_inactivo"] = bool(item["proveedor_inactivo"])
         items.append(item)
     return items
 
@@ -214,6 +311,12 @@ def _item_fields(data: dict[str, Any]) -> tuple[int, Optional[str], Optional[str
     warranty_date = _optional_date(data, "fecha_garantia", "garantía")
     expiry_date = _optional_date(data, "fecha_vencimiento", "vencimiento")
     return state_id, warranty_date, expiry_date
+
+
+def _provider_id(data: dict[str, Any]) -> Optional[int]:
+    if data.get("proveedor_id") in (None, ""):
+        return None
+    return _required_id(data, "proveedor_id", "proveedor")
 
 
 def create_clothing_item(
@@ -229,6 +332,7 @@ def create_clothing_items(
 ) -> list[dict[str, Any]]:
     category_id = _required_id(data, "ropatipo_id", "categoría")
     state_id, warranty_date, expiry_date = _item_fields(data)
+    provider_id = _provider_id(data)
     quantity = data.get("cantidad", 1)
     if isinstance(quantity, bool):
         raise UserError("La cantidad debe ser un número entero entre 1 y 500.")
@@ -250,6 +354,16 @@ def create_clothing_items(
         ).fetchone()
         if state_exists is None:
             raise UserError("El estado seleccionado no existe.")
+        if provider_id is not None:
+            provider_exists = connection.execute(
+                """
+                SELECT 1 FROM proveedor
+                WHERE proveedor_id = ? AND inactivo = 0
+                """,
+                (provider_id,),
+            ).fetchone()
+            if provider_exists is None:
+                raise UserError("El proveedor seleccionado no existe o está dado de baja.")
 
         serial_pattern = re.compile(
             r"^{}-([0-9]+)$".format(re.escape(category["iniciales"]))
@@ -272,10 +386,17 @@ def create_clothing_items(
                 """
                 INSERT INTO ropa_stock
                     (serial, estado_id, ropatipo_id, fecha_garantia,
-                     fecha_vencimiento, fecha_carga)
-                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                     fecha_vencimiento, fecha_carga, proveedor_id)
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
                 """,
-                (serial, state_id, category_id, warranty_date, expiry_date),
+                (
+                    serial,
+                    state_id,
+                    category_id,
+                    warranty_date,
+                    expiry_date,
+                    provider_id,
+                ),
             )
             item = _item_row(connection, cursor.lastrowid)
             _record_movement(
@@ -294,18 +415,36 @@ def update_clothing_item(
         if before_row["inactivo"]:
             raise UserError("No se puede modificar una prenda dada de baja.", 409)
         before = _snapshot(before_row)
+        provider_id = (
+            before_row["proveedor_id"]
+            if "proveedor_id" not in data
+            else _provider_id(data)
+        )
         state_exists = connection.execute(
             "SELECT 1 FROM ropa_estado WHERE estado_id = ?", (state_id,)
         ).fetchone()
         if state_exists is None:
             raise UserError("El estado seleccionado no existe.")
+        if provider_id is not None:
+            provider = connection.execute(
+                """
+                SELECT inactivo FROM proveedor
+                WHERE proveedor_id = ?
+                """,
+                (provider_id,),
+            ).fetchone()
+            if provider is None:
+                raise UserError("El proveedor seleccionado no existe.")
+            if provider["inactivo"] and provider_id != before_row["proveedor_id"]:
+                raise UserError("No se puede asignar un proveedor dado de baja.")
         connection.execute(
             """
             UPDATE ropa_stock
-            SET estado_id = ?, fecha_garantia = ?, fecha_vencimiento = ?
+            SET estado_id = ?, fecha_garantia = ?, fecha_vencimiento = ?,
+                proveedor_id = ?
             WHERE ropa_id = ?
             """,
-            (state_id, warranty_date, expiry_date, ropa_id),
+            (state_id, warranty_date, expiry_date, provider_id, ropa_id),
         )
         after_row = _item_row(connection, ropa_id)
         after = _snapshot(after_row)

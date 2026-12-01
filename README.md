@@ -63,26 +63,37 @@ interfaz. El cierre de sesión invalida la sesión. En instalaciones detrás de
 HTTPS, configura `BOMBEROS_COOKIE_SECURE=1` en el proceso de la API para marcar
 la cookie como `Secure`.
 La ruta `/` siempre muestra el inicio de sesión. Después de ingresar, las
-secciones están disponibles en `/users`, `/permissions`, `/inventory`,
-`/providers` y `/history`; el menú lateral y el historial del navegador
-permiten navegar entre ellas mientras la sesión siga activa.
+secciones están disponibles en `/my-clothing`, `/users`, `/permissions`,
+`/inventory`, `/assignments`, `/providers` y `/history`; el menú lateral y el
+historial del navegador permiten navegar entre ellas mientras la sesión siga
+activa. Todo usuario activo puede acceder a Mis prendas aunque no tenga permisos
+administrativos.
 
 La gestión de usuarios permite combinar búsqueda con filtros de estado, reserva
 y rango. La sección **Historial** registra altas, modificaciones, bajas y
 asignaciones de permisos, con el actor, la fecha y los datos anteriores/nuevos.
 Los snapshots no incluyen contraseñas ni sus hashes. Pueden consultarlo quienes
-tengan permiso para gestionar usuarios o permisos.
+tengan permiso para gestionar usuarios o permisos, o el permiso **Ver historial
+de usuarios y permisos**.
 
 La sección de permisos muestra los permisos predefinidos del sistema con su
 nombre y descripción. Desde ella el administrador puede asignar o retirar
-permisos a usuarios activos sin modificar ni crear permisos.
+permisos a usuarios activos sin modificar ni crear permisos. Además de gestionar
+usuarios, permisos y stock, se pueden asignar accesos independientes para
+gestionar proveedores y catálogos, gestionar asignaciones y devoluciones,
+revisar solicitudes de prendas, consultar el historial de usuarios y permisos, y
+consultar el stock sin modificarlo. El acceso de solo lectura permite consultar
+prendas, categorías y movimientos, pero no cargar, modificar, dar de baja ni
+marcar etiquetas como impresas.
 
 La sección **Proveedores** permite dar de alta, modificar y dar de baja
 proveedores, así como guardar catálogos PDF o imágenes (PNG, JPEG, GIF o WebP)
 de hasta 50 MB. Los archivos se guardan en la carpeta `provider_catalogs`,
 junto a la base de datos. Cada carga con el mismo nombre de catálogo crea una
 nueva versión y conserva las anteriores; pueden visualizarse desde el detalle
-del proveedor junto con la fecha y el usuario que las cargó.
+del proveedor junto con la fecha y el usuario que las cargó. Esta sección está
+disponible con **Gestionar proveedores y catálogos**; **Gestionar stock**
+conserva acceso a ella.
 
 La sección **Gestión de stock** permite crear categorías con nombre e iniciales,
 cargar prendas, modificar su estado, proveedor y fechas de garantía/vencimiento,
@@ -104,6 +115,21 @@ garantía y vencimiento. El stock muestra si cada etiqueta ya fue impresa y
 marca las prendas como nuevas durante los primeros 7 días desde la carga. Las
 filas existentes antes de agregar `fecha_carga` no se marcan como nuevas
 porque no hay una fecha de carga histórica disponible.
+El apartado independiente **Asignación de prendas** del menú lateral tiene las
+pestañas **Asignar prendas** y **Devolver al stock**. Permite asignar a un
+usuario activo hasta 500 prendas disponibles en una operación, o devolver
+prendas asignadas, cerrando la asignación y cambiando su estado a Disponible.
+Ambos movimientos quedan en el historial del stock con el administrador que los
+realizó; una prenda asignada debe devolverse antes de cambiar su estado o darla
+de baja. Se habilita con **Gestionar asignaciones y devoluciones**; **Gestionar
+stock** conserva acceso a esta sección.
+La sección **Mis prendas** muestra a cada usuario únicamente la ropa que tiene
+asignada. Puede agregar comentarios y solicitar un estado como En reparación o
+Dañado; la solicitud queda pendiente hasta que un usuario con **Revisar
+solicitudes de prendas** la confirme en la pestaña **Comentarios y solicitudes**
+de esa sección. La confirmación cambia el estado de la prenda y registra el
+movimiento en el historial del stock. **Gestionar stock** conserva acceso a la
+revisión.
 
 Para ejecutar las pruebas del backend:
 
@@ -118,7 +144,7 @@ python -m unittest discover -s tests
   sus catálogos.
 - `proveedor_catalogo`: metadatos y versiones de catálogos adjuntos; los
   archivos se almacenan en disco junto a la base de datos.
-- `ropa_personal`: historial de asignaciones de ropa al personal.
+- `ropa_personal`: historial de asignaciones y devoluciones de ropa al personal.
 - `ropa_historial`: auditoría de altas, modificaciones y bajas del stock.
 - `ropa_comentario`: comentarios asociados a una persona y una prenda.
 - `perms` y `personal_perms`: permisos disponibles y permisos por persona.

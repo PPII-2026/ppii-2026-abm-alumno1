@@ -29,6 +29,11 @@ DEFAULT_PERMISSIONS = (
     ("Gestionar usuarios", "Crear, modificar, consultar y dar de baja usuarios."),
     ("Gestionar permisos", "Asignar o quitar permisos a los usuarios."),
     ("Gestionar stock", "Administrar categorías, prendas y el historial del stock."),
+    ("Gestionar proveedores y catálogos", "Administrar proveedores y sus catálogos."),
+    ("Gestionar asignaciones y devoluciones", "Asignar prendas al personal y devolverlas al stock."),
+    ("Revisar solicitudes de prendas", "Consultar y confirmar solicitudes de cambio de estado."),
+    ("Ver historial de usuarios y permisos", "Consultar el historial de cambios de usuarios y permisos."),
+    ("Consultar stock sin modificarlo", "Consultar prendas, categorías y movimientos de stock sin realizar cambios."),
 )
 
 DEFAULT_CLOTHING_STATES = (

@@ -7,18 +7,26 @@ from typing import Any, Optional, Union
 from urllib.parse import parse_qs, unquote, urlparse
 
 from backend.inventory import (
+    assign_clothing_items,
+    confirm_clothing_comment,
+    create_clothing_comment,
     create_clothing_category,
     create_clothing_item,
     create_clothing_items,
     create_provider,
     deactivate_clothing_item,
     deactivate_provider,
+    list_clothing_assignees,
+    list_clothing_comments,
     list_clothing_categories,
     list_clothing_history,
     list_clothing_items,
+    list_clothing_request_states,
     list_clothing_states,
+    list_personal_clothing,
     list_providers,
     mark_clothing_items_printed,
+    return_clothing_items,
     update_provider,
     update_clothing_item,
 )
@@ -130,11 +138,15 @@ def make_handler(database_path: Path):
             morsel = cookie.get("bomberos_session")
             return morsel.value if morsel else ""
 
-        def _require_permission(self, permission: str) -> dict[str, Any]:
+        def _require_session(self) -> dict[str, Any]:
             token = self._session_token()
             user = get_session_user(database_path, token) if token else None
             if user is None:
                 raise UserError("Debe iniciar sesión para continuar.", 401)
+            return user
+
+        def _require_permission(self, permission: str) -> dict[str, Any]:
+            user = self._require_session()
             if not user["is_admin"] and permission not in user["permissions"]:
                 raise UserError("No tiene permisos para realizar esta acción.", 403)
             return user
@@ -142,10 +154,7 @@ def make_handler(database_path: Path):
         def _require_any_permission(
             self, permissions: tuple[str, ...]
         ) -> dict[str, Any]:
-            token = self._session_token()
-            user = get_session_user(database_path, token) if token else None
-            if user is None:
-                raise UserError("Debe iniciar sesión para continuar.", 401)
+            user = self._require_session()
             if not user["is_admin"] and not any(
                 permission in user["permissions"] for permission in permissions
             ):
@@ -156,6 +165,12 @@ def make_handler(database_path: Path):
         def _clothing_id(value: str) -> int:
             if not value.isdecimal() or int(value) < 1:
                 raise UserError("El identificador de la prenda no es válido.")
+            return int(value)
+
+        @staticmethod
+        def _comment_id(value: str) -> int:
+            if not value.isdecimal() or int(value) < 1:
+                raise UserError("El identificador del comentario no es válido.")
             return int(value)
 
         @staticmethod
@@ -182,7 +197,9 @@ def make_handler(database_path: Path):
                     and parts[3] == "catalogs"
                     and parts[5] == "file"
                 ):
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     metadata, content = read_provider_catalog(
                         database_path,
                         self._provider_id(parts[2]),
@@ -195,7 +212,9 @@ def make_handler(database_path: Path):
                     and parts[:2] == ["api", "providers"]
                     and parts[3] == "catalogs"
                 ):
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     self._send_json(
                         200,
                         list_provider_catalogs(
@@ -209,6 +228,29 @@ def make_handler(database_path: Path):
                     if user is None:
                         raise UserError("Debe iniciar sesión para continuar.", 401)
                     self._send_json(200, user)
+                    return
+                if parsed.path == "/api/my/clothing/items":
+                    user = self._require_session()
+                    self._send_json(
+                        200, list_personal_clothing(database_path, user["legajo"])
+                    )
+                    return
+                if parsed.path == "/api/my/clothing/comments":
+                    user = self._require_session()
+                    self._send_json(
+                        200,
+                        list_clothing_comments(database_path, user["legajo"]),
+                    )
+                    return
+                if parsed.path == "/api/my/clothing/request-states":
+                    self._require_session()
+                    self._send_json(200, list_clothing_request_states(database_path))
+                    return
+                if parsed.path == "/api/clothing/comments":
+                    self._require_any_permission(
+                        ("Gestionar stock", "Revisar solicitudes de prendas")
+                    )
+                    self._send_json(200, list_clothing_comments(database_path))
                     return
                 if parsed.path == "/api/ranks":
                     self._require_permission("Gestionar usuarios")
@@ -229,28 +271,55 @@ def make_handler(database_path: Path):
                     return
                 if parsed.path == "/api/user-history":
                     self._require_any_permission(
-                        ("Gestionar usuarios", "Gestionar permisos")
+                        (
+                            "Gestionar usuarios",
+                            "Gestionar permisos",
+                            "Ver historial de usuarios y permisos",
+                        )
                     )
                     self._send_json(200, list_user_history(database_path))
                     return
                 if parsed.path == "/api/clothing/categories":
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Consultar stock sin modificarlo")
+                    )
                     self._send_json(200, list_clothing_categories(database_path))
                     return
                 if parsed.path == "/api/providers":
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     self._send_json(200, list_providers(database_path))
                     return
                 if parsed.path == "/api/clothing/states":
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Consultar stock sin modificarlo")
+                    )
                     self._send_json(200, list_clothing_states(database_path))
                     return
+                if parsed.path == "/api/clothing/assignees":
+                    self._require_any_permission(
+                        (
+                            "Gestionar stock",
+                            "Gestionar asignaciones y devoluciones",
+                        )
+                    )
+                    self._send_json(200, list_clothing_assignees(database_path))
+                    return
                 if parsed.path == "/api/clothing/items":
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        (
+                            "Gestionar stock",
+                            "Consultar stock sin modificarlo",
+                            "Gestionar asignaciones y devoluciones",
+                        )
+                    )
                     self._send_json(200, list_clothing_items(database_path))
                     return
                 if parsed.path == "/api/clothing/history":
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Consultar stock sin modificarlo")
+                    )
                     self._send_json(200, list_clothing_history(database_path))
                     return
                 self._send_json(404, {"error": "Ruta no encontrada."})
@@ -267,7 +336,9 @@ def make_handler(database_path: Path):
                 and parts[3] == "catalogs"
             ):
                 try:
-                    actor = self._require_permission("Gestionar stock")
+                    actor = self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     query = parse_qs(parsed.query)
                     catalog_name = query.get("nombre", [""])[0]
                     original_filename = query.get("filename", [""])[0]
@@ -320,6 +391,25 @@ def make_handler(database_path: Path):
                     "bomberos_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
                 )
                 return
+            if (
+                len(parts) == 6
+                and parts[:4] == ["api", "my", "clothing", "items"]
+                and parts[5] == "comments"
+            ):
+                try:
+                    user = self._require_session()
+                    self._send_json(
+                        201,
+                        create_clothing_comment(
+                            database_path,
+                            user["legajo"],
+                            self._clothing_id(parts[4]),
+                            self._body(),
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if path == "/api/clothing/categories":
                 try:
                     self._require_permission("Gestionar stock")
@@ -332,7 +422,9 @@ def make_handler(database_path: Path):
                 return
             if path == "/api/providers":
                 try:
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     self._send_json(201, create_provider(database_path, self._body()))
                 except UserError as error:
                     self._send_json(error.status_code, {"error": str(error)})
@@ -374,6 +466,45 @@ def make_handler(database_path: Path):
                 except UserError as error:
                     self._send_json(error.status_code, {"error": str(error)})
                 return
+            if path == "/api/clothing/assignments":
+                try:
+                    actor = self._require_any_permission(
+                        (
+                            "Gestionar stock",
+                            "Gestionar asignaciones y devoluciones",
+                        )
+                    )
+                    body = self._body()
+                    self._send_json(
+                        201,
+                        assign_clothing_items(
+                            database_path,
+                            actor["legajo"],
+                            body.get("ropa_ids"),
+                            body.get("legajo"),
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/clothing/returns":
+                try:
+                    actor = self._require_any_permission(
+                        (
+                            "Gestionar stock",
+                            "Gestionar asignaciones y devoluciones",
+                        )
+                    )
+                    body = self._body()
+                    self._send_json(
+                        200,
+                        return_clothing_items(
+                            database_path, actor["legajo"], body.get("ropa_ids")
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if path != "/api/users":
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
@@ -390,7 +521,9 @@ def make_handler(database_path: Path):
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
             if len(parts) == 3 and parts[:2] == ["api", "providers"]:
                 try:
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     provider_id = self._provider_id(parts[2])
                     self._send_json(
                         200,
@@ -454,12 +587,35 @@ def make_handler(database_path: Path):
         def do_PATCH(self) -> None:
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
             if (
+                len(parts) == 6
+                and parts[:3] == ["api", "clothing", "comments"]
+                and parts[5] == "confirm"
+            ):
+                try:
+                    actor = self._require_any_permission(
+                        ("Gestionar stock", "Revisar solicitudes de prendas")
+                    )
+                    self._send_json(
+                        200,
+                        confirm_clothing_comment(
+                            database_path,
+                            actor["legajo"],
+                            parts[3],
+                            self._comment_id(parts[4]),
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if (
                 len(parts) == 4
                 and parts[:2] == ["api", "providers"]
                 and parts[3] == "deactivate"
             ):
                 try:
-                    self._require_permission("Gestionar stock")
+                    self._require_any_permission(
+                        ("Gestionar stock", "Gestionar proveedores y catálogos")
+                    )
                     provider_id = self._provider_id(parts[2])
                     self._send_json(
                         200, deactivate_provider(database_path, provider_id)

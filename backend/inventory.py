@@ -59,7 +59,18 @@ def _item_row(connection: sqlite3.Connection, ropa_id: int) -> sqlite3.Row:
                s.fecha_garantia, s.fecha_vencimiento, s.fecha_inactivo,
                s.fecha_carga, s.impreso, s.fecha_impresion, s.proveedor_id,
                p.nombre AS proveedor, p.telefono AS proveedor_telefono,
-               p.inactivo AS proveedor_inactivo
+               p.inactivo AS proveedor_inactivo,
+               (SELECT rp.legajo
+                FROM ropa_personal AS rp
+                WHERE rp.ropa_id = s.ropa_id AND rp.inactivo = 0
+                ORDER BY rp.fecha_asignacion DESC, rp.asignacion_id DESC
+                LIMIT 1) AS asignado_legajo,
+               (SELECT TRIM(personal.nombres || ' ' || personal.apellidos)
+                FROM ropa_personal AS rp
+                JOIN personal ON personal.legajo = rp.legajo
+                WHERE rp.ropa_id = s.ropa_id AND rp.inactivo = 0
+                ORDER BY rp.fecha_asignacion DESC, rp.asignacion_id DESC
+                LIMIT 1) AS asignado_a
         FROM ropa_stock AS s
         JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
         JOIN ropa_estado AS e ON e.estado_id = s.estado_id
@@ -88,6 +99,8 @@ def _snapshot(row: sqlite3.Row) -> dict[str, Any]:
         "fecha_impresion": row["fecha_impresion"],
         "proveedor_id": row["proveedor_id"],
         "proveedor": row["proveedor"],
+        "asignado_legajo": row["asignado_legajo"],
+        "asignado_a": row["asignado_a"],
     }
 
 
@@ -278,6 +291,19 @@ def list_clothing_states(database_path: Path) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def list_clothing_assignees(database_path: Path) -> list[dict[str, Any]]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT legajo, nombres, apellidos
+            FROM personal
+            WHERE inactivo = 0
+            ORDER BY apellidos COLLATE NOCASE, nombres COLLATE NOCASE, legajo
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
     with _connection(database_path) as connection:
         rows = connection.execute(
@@ -287,7 +313,18 @@ def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
                    s.fecha_garantia, s.fecha_vencimiento, s.fecha_inactivo,
                    s.fecha_carga, s.impreso, s.fecha_impresion, s.proveedor_id,
                    p.nombre AS proveedor, p.telefono AS proveedor_telefono,
-                   p.inactivo AS proveedor_inactivo
+                   p.inactivo AS proveedor_inactivo,
+                   (SELECT rp.legajo
+                    FROM ropa_personal AS rp
+                    WHERE rp.ropa_id = s.ropa_id AND rp.inactivo = 0
+                    ORDER BY rp.fecha_asignacion DESC, rp.asignacion_id DESC
+                    LIMIT 1) AS asignado_legajo,
+                   (SELECT TRIM(personal.nombres || ' ' || personal.apellidos)
+                    FROM ropa_personal AS rp
+                    JOIN personal ON personal.legajo = rp.legajo
+                    WHERE rp.ropa_id = s.ropa_id AND rp.inactivo = 0
+                    ORDER BY rp.fecha_asignacion DESC, rp.asignacion_id DESC
+                    LIMIT 1) AS asignado_a
             FROM ropa_stock AS s
             JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
             JOIN ropa_estado AS e ON e.estado_id = s.estado_id
@@ -304,6 +341,402 @@ def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
             item["proveedor_inactivo"] = bool(item["proveedor_inactivo"])
         items.append(item)
     return items
+
+
+def list_personal_clothing(
+    database_path: Path, legajo: str
+) -> list[dict[str, Any]]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT s.ropa_id, s.serial, s.ropatipo_id, t.nombre AS categoria,
+                   s.estado_id, e.nombre AS estado, s.fecha_garantia,
+                   s.fecha_vencimiento, rp.fecha_asignacion
+            FROM ropa_stock AS s
+            JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
+            JOIN ropa_estado AS e ON e.estado_id = s.estado_id
+            JOIN ropa_personal AS rp ON rp.ropa_id = s.ropa_id
+            WHERE rp.legajo = ? AND rp.inactivo = 0 AND s.inactivo = 0
+            ORDER BY t.nombre COLLATE NOCASE, s.serial
+            """,
+            (legajo,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_clothing_request_states(database_path: Path) -> list[dict[str, Any]]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT estado_id, nombre
+            FROM ropa_estado
+            WHERE nombre NOT IN ('Disponible', 'En uso')
+            ORDER BY nombre COLLATE NOCASE
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_clothing_comments(
+    database_path: Path, legajo: Optional[str] = None
+) -> list[dict[str, Any]]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT c.legajo, c.com_id, c.comentario, c.fecha,
+                   c.estado AS estado_solicitado, c.ropa_id, c.confirmado,
+                   c.confirmado_por, c.fecha_confirmacion,
+                   TRIM(personal.nombres || ' ' || personal.apellidos) AS autor,
+                   s.serial, t.nombre AS categoria, e.nombre AS estado_actual,
+                   TRIM(confirmer.nombres || ' ' || confirmer.apellidos)
+                       AS confirmado_por_nombre
+            FROM ropa_comentario AS c
+            JOIN personal ON personal.legajo = c.legajo
+            JOIN ropa_stock AS s ON s.ropa_id = c.ropa_id
+            JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
+            JOIN ropa_estado AS e ON e.estado_id = s.estado_id
+            LEFT JOIN personal AS confirmer ON confirmer.legajo = c.confirmado_por
+            WHERE (? IS NULL OR c.legajo = ?)
+            ORDER BY CASE
+                WHEN c.estado IS NOT NULL AND c.confirmado = 0 THEN 0
+                ELSE 1
+            END, c.fecha DESC, c.legajo, c.com_id DESC
+            """,
+            (legajo, legajo),
+        ).fetchall()
+    comments = []
+    for row in rows:
+        comment = dict(row)
+        comment["confirmado"] = bool(comment["confirmado"])
+        comments.append(comment)
+    return comments
+
+
+def create_clothing_comment(
+    database_path: Path, legajo: str, ropa_id: int, data: dict[str, Any]
+) -> dict[str, Any]:
+    text = data.get("comentario")
+    if not isinstance(text, str) or not text.strip():
+        raise UserError("El comentario no puede estar vacío.")
+    normalized_text = text.strip()
+    if len(normalized_text) > 2000:
+        raise UserError("El comentario no puede superar los 2000 caracteres.")
+    requested_state_id = data.get("estado_id")
+    if requested_state_id in ("", None):
+        requested_state_id = None
+    else:
+        requested_state_id = _required_id(
+            data, "estado_id", "estado solicitado"
+        )
+
+    with _connection(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        item = _item_row(connection, ropa_id)
+        if item["inactivo"]:
+            raise UserError("No se pueden comentar prendas dadas de baja.", 409)
+        assignment = connection.execute(
+            """
+            SELECT 1 FROM ropa_personal
+            WHERE ropa_id = ? AND legajo = ? AND inactivo = 0
+            """,
+            (ropa_id, legajo),
+        ).fetchone()
+        if assignment is None:
+            raise UserError(
+                "Solo puede comentar prendas asignadas a su cuenta.", 403
+            )
+
+        requested_state = None
+        if requested_state_id is not None:
+            requested_state = connection.execute(
+                """
+                SELECT nombre FROM ropa_estado
+                WHERE estado_id = ?
+                """,
+                (requested_state_id,),
+            ).fetchone()
+            if requested_state is None:
+                raise UserError("El estado solicitado no existe.")
+            if requested_state["nombre"] in ("Disponible", "En uso"):
+                raise UserError(
+                    "Solicite un estado de condición, no Disponible o En uso."
+                )
+
+        comment_id = connection.execute(
+            """
+            SELECT COALESCE(MAX(com_id), 0) + 1
+            FROM ropa_comentario
+            WHERE legajo = ?
+            """,
+            (legajo,),
+        ).fetchone()[0]
+        connection.execute(
+            """
+            INSERT INTO ropa_comentario
+                (legajo, com_id, comentario, estado, ropa_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                legajo,
+                comment_id,
+                normalized_text,
+                requested_state["nombre"] if requested_state else None,
+                ropa_id,
+            ),
+        )
+    return next(
+        comment
+        for comment in list_clothing_comments(database_path, legajo)
+        if comment["com_id"] == comment_id
+    )
+
+
+def confirm_clothing_comment(
+    database_path: Path, actor_legajo: str, legajo: str, comment_id: int
+) -> dict[str, Any]:
+    with _connection(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        comment = connection.execute(
+            """
+            SELECT ropa_id, estado, confirmado
+            FROM ropa_comentario
+            WHERE legajo = ? AND com_id = ?
+            """,
+            (legajo, comment_id),
+        ).fetchone()
+        if comment is None:
+            raise UserError("No se encontró el comentario solicitado.", 404)
+        if not comment["estado"]:
+            raise UserError("El comentario no incluye una solicitud de cambio.", 409)
+        if comment["confirmado"]:
+            raise UserError("La solicitud ya fue confirmada.", 409)
+
+        item = _item_row(connection, comment["ropa_id"])
+        if item["inactivo"]:
+            raise UserError("No se puede cambiar el estado de una prenda dada de baja.", 409)
+        requested_state = connection.execute(
+            """
+            SELECT estado_id FROM ropa_estado
+            WHERE nombre = ? AND nombre NOT IN ('Disponible', 'En uso')
+            """,
+            (comment["estado"],),
+        ).fetchone()
+        if requested_state is None:
+            raise UserError("El estado solicitado ya no está disponible.", 409)
+
+        before = _snapshot(item)
+        connection.execute(
+            "UPDATE ropa_stock SET estado_id = ? WHERE ropa_id = ?",
+            (requested_state["estado_id"], item["ropa_id"]),
+        )
+        connection.execute(
+            """
+            UPDATE ropa_comentario
+            SET confirmado = 1, confirmado_por = ?, fecha_confirmacion = CURRENT_TIMESTAMP
+            WHERE legajo = ? AND com_id = ? AND confirmado = 0
+            """,
+            (actor_legajo, legajo, comment_id),
+        )
+        after = _item_row(connection, item["ropa_id"])
+        _record_movement(
+            connection,
+            after,
+            actor_legajo,
+            "modificacion",
+            before,
+            _snapshot(after),
+        )
+
+    return next(
+        comment
+        for comment in list_clothing_comments(database_path)
+        if comment["legajo"] == legajo and comment["com_id"] == comment_id
+    )
+
+
+def _normalize_clothing_ids(
+    ropa_ids: Any, empty_message: str, max_count: Optional[int] = None
+) -> list[int]:
+    if not isinstance(ropa_ids, list) or not ropa_ids:
+        raise UserError(empty_message)
+    if max_count is not None and len(ropa_ids) > max_count:
+        raise UserError(
+            "No se pueden procesar más de {} prendas por operación.".format(max_count)
+        )
+    normalized_ids: list[int] = []
+    for ropa_id in ropa_ids:
+        if isinstance(ropa_id, bool) or not isinstance(ropa_id, int) or ropa_id < 1:
+            raise UserError("La selección de prendas no es válida.")
+        if ropa_id not in normalized_ids:
+            normalized_ids.append(ropa_id)
+    return normalized_ids
+
+
+def assign_clothing_items(
+    database_path: Path, actor_legajo: str, ropa_ids: Any, legajo: Any
+) -> list[dict[str, Any]]:
+    normalized_ids = _normalize_clothing_ids(
+        ropa_ids, "Seleccione al menos una prenda para asignar.", 500
+    )
+    if not isinstance(legajo, str) or not legajo.strip():
+        raise UserError("Seleccione un usuario para asignar las prendas.")
+    legajo = legajo.strip()
+    placeholders = ",".join("?" for _ in normalized_ids)
+
+    with _connection(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        user = connection.execute(
+            """
+            SELECT legajo FROM personal
+            WHERE legajo = ? AND inactivo = 0
+            """,
+            (legajo,),
+        ).fetchone()
+        if user is None:
+            raise UserError("El usuario seleccionado no existe o está dado de baja.")
+
+        states = {
+            row["nombre"]: row["estado_id"]
+            for row in connection.execute(
+                "SELECT estado_id, nombre FROM ropa_estado"
+            ).fetchall()
+        }
+        available_state_id = states.get("Disponible")
+        in_use_state_id = states.get("En uso")
+        if available_state_id is None or in_use_state_id is None:
+            raise UserError("No están configurados los estados necesarios del stock.", 409)
+
+        items = connection.execute(
+            """
+            SELECT ropa_id, estado_id, inactivo
+            FROM ropa_stock
+            WHERE ropa_id IN ({})
+            """.format(placeholders),
+            normalized_ids,
+        ).fetchall()
+        if len(items) != len(normalized_ids):
+            raise UserError("Una o más prendas seleccionadas no existen.", 404)
+        if any(item["inactivo"] for item in items):
+            raise UserError("No se pueden asignar prendas dadas de baja.", 409)
+        assigned_rows = connection.execute(
+            """
+            SELECT ropa_id FROM ropa_personal
+            WHERE ropa_id IN ({}) AND inactivo = 0
+            """.format(placeholders),
+            normalized_ids,
+        ).fetchall()
+        if assigned_rows:
+            raise UserError("Una o más prendas ya están asignadas a un usuario.", 409)
+        if any(item["estado_id"] != available_state_id for item in items):
+            raise UserError(
+                "Solo se pueden asignar prendas con estado Disponible.", 409
+            )
+
+        assignment_id = connection.execute(
+            "SELECT COALESCE(MAX(asignacion_id), 0) + 1 FROM ropa_personal"
+        ).fetchone()[0]
+        updated_items = []
+        for ropa_id in normalized_ids:
+            before_row = _item_row(connection, ropa_id)
+            connection.execute(
+                """
+                INSERT INTO ropa_personal
+                    (asignacion_id, ropa_id, legajo)
+                VALUES (?, ?, ?)
+                """,
+                (assignment_id, ropa_id, legajo),
+            )
+            connection.execute(
+                "UPDATE ropa_stock SET estado_id = ? WHERE ropa_id = ?",
+                (in_use_state_id, ropa_id),
+            )
+            after_row = _item_row(connection, ropa_id)
+            _record_movement(
+                connection,
+                after_row,
+                actor_legajo,
+                "modificacion",
+                _snapshot(before_row),
+                _snapshot(after_row),
+            )
+            updated_items.append(dict(after_row))
+        return updated_items
+
+
+def return_clothing_items(
+    database_path: Path, actor_legajo: str, ropa_ids: Any
+) -> list[dict[str, Any]]:
+    normalized_ids = _normalize_clothing_ids(
+        ropa_ids, "Seleccione al menos una prenda para devolver.", 500
+    )
+    placeholders = ",".join("?" for _ in normalized_ids)
+
+    with _connection(database_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        available_state = connection.execute(
+            "SELECT estado_id FROM ropa_estado WHERE nombre = 'Disponible'"
+        ).fetchone()
+        if available_state is None:
+            raise UserError("No está configurado el estado Disponible del stock.", 409)
+
+        items = connection.execute(
+            """
+            SELECT ropa_id, inactivo FROM ropa_stock
+            WHERE ropa_id IN ({})
+            """.format(placeholders),
+            normalized_ids,
+        ).fetchall()
+        if len(items) != len(normalized_ids):
+            raise UserError("Una o más prendas seleccionadas no existen.", 404)
+        if any(item["inactivo"] for item in items):
+            raise UserError("No se pueden devolver prendas dadas de baja.", 409)
+
+        active_assignments = connection.execute(
+            """
+            SELECT ropa_id, COUNT(*) AS cantidad
+            FROM ropa_personal
+            WHERE ropa_id IN ({}) AND inactivo = 0
+            GROUP BY ropa_id
+            """.format(placeholders),
+            normalized_ids,
+        ).fetchall()
+        active_by_item = {
+            assignment["ropa_id"]: assignment["cantidad"]
+            for assignment in active_assignments
+        }
+        if any(ropa_id not in active_by_item for ropa_id in normalized_ids):
+            raise UserError("Una o más prendas no tienen una asignación activa.", 409)
+        if any(active_by_item[ropa_id] != 1 for ropa_id in normalized_ids):
+            raise UserError("Se encontró una asignación activa inconsistente.", 409)
+
+        updated_items = []
+        for ropa_id in normalized_ids:
+            before_row = _item_row(connection, ropa_id)
+            cursor = connection.execute(
+                """
+                UPDATE ropa_personal
+                SET inactivo = 1, fecha_fin = CURRENT_TIMESTAMP
+                WHERE ropa_id = ? AND inactivo = 0
+                """,
+                (ropa_id,),
+            )
+            if cursor.rowcount != 1:
+                raise UserError("La asignación cambió; actualice el stock e intente otra vez.", 409)
+            connection.execute(
+                "UPDATE ropa_stock SET estado_id = ? WHERE ropa_id = ?",
+                (available_state["estado_id"], ropa_id),
+            )
+            after_row = _item_row(connection, ropa_id)
+            _record_movement(
+                connection,
+                after_row,
+                actor_legajo,
+                "modificacion",
+                _snapshot(before_row),
+                _snapshot(after_row),
+            )
+            updated_items.append(dict(after_row))
+        return updated_items
 
 
 def _item_fields(data: dict[str, Any]) -> tuple[int, Optional[str], Optional[str]]:
@@ -414,6 +847,10 @@ def update_clothing_item(
         before_row = _item_row(connection, ropa_id)
         if before_row["inactivo"]:
             raise UserError("No se puede modificar una prenda dada de baja.", 409)
+        if before_row["asignado_legajo"] and state_id != before_row["estado_id"]:
+            raise UserError(
+                "Devuelva la prenda al stock antes de cambiar su estado.", 409
+            )
         before = _snapshot(before_row)
         provider_id = (
             before_row["proveedor_id"]
@@ -461,6 +898,10 @@ def deactivate_clothing_item(
         before_row = _item_row(connection, ropa_id)
         if before_row["inactivo"]:
             raise UserError("La prenda ya está dada de baja.", 409)
+        if before_row["asignado_legajo"]:
+            raise UserError(
+                "Devuelva la prenda al stock antes de darla de baja.", 409
+            )
         before = _snapshot(before_row)
         connection.execute(
             """
@@ -485,14 +926,9 @@ def deactivate_clothing_item(
 def mark_clothing_items_printed(
     database_path: Path, actor_legajo: str, ropa_ids: Any
 ) -> list[dict[str, Any]]:
-    if not isinstance(ropa_ids, list) or not ropa_ids:
-        raise UserError("Seleccione al menos una etiqueta para marcar como impresa.")
-    normalized_ids: list[int] = []
-    for ropa_id in ropa_ids:
-        if isinstance(ropa_id, bool) or not isinstance(ropa_id, int) or ropa_id < 1:
-            raise UserError("La selección de prendas no es válida.")
-        if ropa_id not in normalized_ids:
-            normalized_ids.append(ropa_id)
+    normalized_ids = _normalize_clothing_ids(
+        ropa_ids, "Seleccione al menos una etiqueta para marcar como impresa."
+    )
 
     placeholders = ",".join("?" for _ in normalized_ids)
     with _connection(database_path) as connection:

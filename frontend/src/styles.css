@@ -293,6 +293,38 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
 .inventory-tabs button:hover { color: var(--ink); }
 .inventory-tabs button.selected { border-bottom-color: var(--red); color: var(--red-dark); }
 .inventory-section { display: grid; gap: 18px; }
+.assignment-subsection { display: grid; min-width: 0; gap: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fafbfb; padding: 16px; }
+.assignment-subheading { align-items: center; }
+.assignment-subheading h3 { margin: 0; color: var(--ink); font-size: 14px; }
+.assignment-subheading .field-note { display: block; margin-top: 5px; }
+.assignment-search, .assignment-user-select { display: grid; max-width: 560px; gap: 7px; color: #44505c; font-size: 12px; font-weight: 600; }
+.assignment-table { min-width: 520px; }
+.assignment-table input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--red); }
+.my-clothing-list { display: grid; min-width: 0; gap: 14px; }
+.my-clothing-item, .clothing-comment-review { display: grid; min-width: 0; gap: 13px; border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 16px; }
+.my-clothing-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.my-clothing-heading > div { display: grid; min-width: 0; gap: 5px; }
+.my-clothing-heading strong { color: #34414b; font-size: 13px; }
+.my-clothing-heading > div > span { color: var(--muted); font-size: 11px; }
+.clothing-state-pill { display: inline-flex; width: fit-content; border-radius: 100px; background: #edf2f7; padding: 5px 9px; color: #53687c; font-size: 10px; font-weight: 700; }
+.my-clothing-dates, .request-state-details { display: flex; flex-wrap: wrap; gap: 8px 18px; color: #65717b; font-size: 11px; }
+.my-clothing-details { border-top: 1px solid var(--line); padding-top: 11px; }
+.my-clothing-details summary { color: var(--red-dark); cursor: pointer; font-size: 11px; font-weight: 700; }
+.my-clothing-comments { display: grid; gap: 12px; padding-top: 12px; }
+.clothing-comment { display: grid; gap: 6px; border-left: 3px solid #dfe4e8; padding: 3px 0 3px 11px; }
+.clothing-comment p, .clothing-comment-text { margin: 0; color: #46535e; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.clothing-comment small, .clothing-comment-form small { color: var(--muted); font-size: 10px; }
+.request-state { display: inline-flex; width: fit-content; border-radius: 100px; background: #eef1f3; padding: 5px 9px; color: #64707a; font-size: 10px; font-weight: 700; }
+.request-pending { background: #fff3df; color: #92651f; }
+.request-approved { background: #edf8f1; color: #34815a; }
+.clothing-comment-form { display: grid; max-width: 620px; gap: 12px; border-top: 1px solid var(--line); padding-top: 13px; }
+.clothing-comment-form label { display: grid; gap: 6px; color: #44505c; font-size: 11px; font-weight: 700; }
+.clothing-comment-form textarea { width: 100%; min-height: 86px; resize: vertical; border: 1px solid #dfe4e8; border-radius: 7px; outline: none; padding: 10px 11px; color: var(--ink); font: inherit; font-size: 12px; }
+.clothing-comment-form textarea:focus { border-color: #c84945; box-shadow: 0 0 0 3px rgba(200, 73, 69, .1); }
+.clothing-comment-form .button { justify-self: start; }
+.request-state-details { border-radius: 7px; background: #f7f8f9; padding: 9px 10px; }
+.request-state-details strong { color: #34414b; }
+.clothing-comment-review > .button { justify-self: start; }
 .category-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 14px; align-items: end; }
 .inventory-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
 .category-form label, .inventory-form label { display: grid; gap: 7px; color: #44505c; font-size: 12px; font-weight: 600; }
@@ -440,6 +472,12 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
   .label-actions { width: 100%; flex-wrap: wrap; justify-content: space-between; }
   .category-grid { grid-template-columns: minmax(0, 1fr); }
   .inventory-tabs { scrollbar-width: thin; }
+  .assignment-subsection { padding: 12px; }
+  .assignment-subheading { align-items: stretch; flex-direction: column; }
+  .assignment-subheading .button { width: 100%; }
+  .my-clothing-item, .clothing-comment-review { padding: 12px; }
+  .my-clothing-heading { align-items: flex-start; flex-direction: column; }
+  .clothing-comment-form .button, .clothing-comment-review > .button { width: 100%; }
   .catalog-group { padding: 12px; }
 }
 

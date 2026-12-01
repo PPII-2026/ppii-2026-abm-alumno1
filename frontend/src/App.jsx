@@ -864,7 +864,480 @@ function ProvidersSection() {
   );
 }
 
-function InventorySection() {
+function MyClothingSection({ canReviewRequests }) {
+  const [tab, setTab] = useState("mine");
+  const [items, setItems] = useState([]);
+  const [comments, setComments] = useState([]);
+  const [requestStates, setRequestStates] = useState([]);
+  const [reviewComments, setReviewComments] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [savingRopaId, setSavingRopaId] = useState(null);
+  const [confirmingCommentId, setConfirmingCommentId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    async function loadClothing() {
+      try {
+        const requests = [
+          request("/api/my/clothing/items"),
+          request("/api/my/clothing/comments"),
+          request("/api/my/clothing/request-states"),
+        ];
+        if (canReviewRequests) requests.push(request("/api/clothing/comments"));
+        const [myItems, myComments, states, allComments = []] = await Promise.all(requests);
+        setItems(myItems);
+        setComments(myComments);
+        setRequestStates(states);
+        setReviewComments(allComments);
+      } catch (cause) {
+        setError(cause.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+    loadClothing();
+  }, [canReviewRequests]);
+
+  const pendingRequestCount = reviewComments.filter(
+    (comment) => comment.estado_solicitado && !comment.confirmado,
+  ).length;
+
+  function updateDraft(ropaId, field, value) {
+    setDrafts((current) => ({
+      ...current,
+      [ropaId]: {
+        comentario: "",
+        estado_id: "",
+        ...current[ropaId],
+        [field]: value,
+      },
+    }));
+  }
+
+  async function saveComment(event, item) {
+    event.preventDefault();
+    const draft = drafts[item.ropa_id] || { comentario: "", estado_id: "" };
+    setSavingRopaId(item.ropa_id);
+    setError("");
+    setNotice("");
+    try {
+      const created = await request(
+        `/api/my/clothing/items/${item.ropa_id}/comments`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            comentario: draft.comentario,
+            estado_id: draft.estado_id ? Number(draft.estado_id) : null,
+          }),
+        },
+      );
+      setComments((current) => [created, ...current]);
+      setDrafts((current) => ({
+        ...current,
+        [item.ropa_id]: { comentario: "", estado_id: "" },
+      }));
+      setNotice(
+        created.estado_solicitado
+          ? "Comentario y solicitud enviados para revisión."
+          : "Comentario guardado.",
+      );
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSavingRopaId(null);
+    }
+  }
+
+  async function confirmRequest(comment) {
+    const confirmationKey = `${comment.legajo}:${comment.com_id}`;
+    if (!window.confirm(`¿Confirmar el cambio de estado de ${comment.serial} a ${comment.estado_solicitado}?`)) return;
+    setConfirmingCommentId(confirmationKey);
+    setError("");
+    setNotice("");
+    try {
+      const confirmed = await request(
+        `/api/clothing/comments/${encodeURIComponent(comment.legajo)}/${comment.com_id}/confirm`,
+        { method: "PATCH" },
+      );
+      const matchesComment = (entry) => (
+        entry.legajo === confirmed.legajo && entry.com_id === confirmed.com_id
+      );
+      setReviewComments((current) => current.map((entry) => matchesComment(entry) ? confirmed : entry));
+      setComments((current) => current.map((entry) => matchesComment(entry) ? confirmed : entry));
+      setItems((current) => current.map((item) => item.ropa_id === confirmed.ropa_id
+        ? { ...item, estado: confirmed.estado_actual }
+        : item));
+      setNotice(`Se confirmó el cambio de estado de ${confirmed.serial}.`);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setConfirmingCommentId("");
+    }
+  }
+
+  return (
+    <div className="content-stack">
+      {(error || notice) && (
+        <div className={`feedback ${error ? "feedback-error" : "feedback-success"}`} role="status">
+          {error || notice}
+        </div>
+      )}
+      <section className="panel inventory-panel my-clothing-panel">
+        <div className="section-heading inventory-heading">
+          <div><p className="eyebrow">Ropa asignada</p><h2>Mis prendas</h2></div>
+          <span className="count-badge">{items.length} prendas</span>
+        </div>
+        {canReviewRequests && (
+          <div className="inventory-tabs" role="tablist" aria-label="Prendas y solicitudes">
+            <button type="button" role="tab" aria-selected={tab === "mine"} className={tab === "mine" ? "selected" : ""} onClick={() => setTab("mine")}>Mis prendas</button>
+            <button type="button" role="tab" aria-selected={tab === "review"} className={tab === "review" ? "selected" : ""} onClick={() => setTab("review")}>Comentarios y solicitudes ({pendingRequestCount})</button>
+          </div>
+        )}
+
+        {(!canReviewRequests || tab === "mine") && (
+          <div className="my-clothing-list">
+            <p className="permission-help">Solo se muestran las prendas que tiene asignadas actualmente. Puede dejar un comentario y, si corresponde, pedir un cambio de estado para revisión del administrador.</p>
+            {items.map((item) => {
+              const itemComments = comments.filter((comment) => comment.ropa_id === item.ropa_id);
+              const draft = drafts[item.ropa_id] || { comentario: "", estado_id: "" };
+              return (
+                <article className="my-clothing-item" key={item.ropa_id}>
+                  <div className="my-clothing-heading">
+                    <div><strong>{item.serial}</strong><span>{item.categoria}</span></div>
+                    <span className="clothing-state-pill">{item.estado}</span>
+                  </div>
+                  <div className="my-clothing-dates">
+                    <span>Garantía: {item.fecha_garantia || "—"}</span>
+                    <span>Vencimiento: {item.fecha_vencimiento || "—"}</span>
+                  </div>
+                  <details className="my-clothing-details">
+                    <summary>Comentarios y solicitudes ({itemComments.length})</summary>
+                    <div className="my-clothing-comments">
+                      {itemComments.map((comment) => (
+                        <article className="clothing-comment" key={`${comment.legajo}-${comment.com_id}`}>
+                          <p>{comment.comentario}</p>
+                          <small>{comment.fecha}</small>
+                          <span className={`request-state ${comment.estado_solicitado ? (comment.confirmado ? "request-approved" : "request-pending") : ""}`}>
+                            {comment.estado_solicitado
+                              ? comment.confirmado
+                                ? `Cambio aprobado: ${comment.estado_solicitado}`
+                                : `Pendiente: ${comment.estado_solicitado}`
+                              : "Comentario"}
+                          </span>
+                        </article>
+                      ))}
+                      {!itemComments.length && <p className="muted-state">Todavía no hay comentarios para esta prenda.</p>}
+                      <form className="clothing-comment-form" onSubmit={(event) => saveComment(event, item)}>
+                        <label>
+                          Comentario
+                          <textarea
+                            value={draft.comentario}
+                            onChange={(event) => updateDraft(item.ropa_id, "comentario", event.target.value)}
+                            maxLength="2000"
+                            required
+                          />
+                        </label>
+                        <label>
+                          Solicitar estado
+                          <select value={draft.estado_id} onChange={(event) => updateDraft(item.ropa_id, "estado_id", event.target.value)}>
+                            <option value="">Solo agregar comentario</option>
+                            {requestStates.map((state) => <option key={state.estado_id} value={state.estado_id}>{state.nombre}</option>)}
+                          </select>
+                          <small>Los cambios solicitados requieren aprobación del administrador.</small>
+                        </label>
+                        <button className="button button-primary" type="submit" disabled={savingRopaId === item.ropa_id}>
+                          {savingRopaId === item.ropa_id ? "Enviando…" : "Enviar comentario"}
+                        </button>
+                      </form>
+                    </div>
+                  </details>
+                </article>
+              );
+            })}
+            {!loading && !items.length && <p className="empty-state">No tiene prendas asignadas actualmente.</p>}
+            {loading && <p className="empty-state">Cargando sus prendas…</p>}
+          </div>
+        )}
+
+        {canReviewRequests && tab === "review" && (
+          <div className="my-clothing-list">
+            <p className="permission-help">Revise los comentarios y solicitudes del personal. Confirmar una solicitud aplica el estado pedido a la prenda.</p>
+            {reviewComments.map((comment) => {
+              const hasRequest = Boolean(comment.estado_solicitado);
+              const isPending = hasRequest && !comment.confirmado;
+              const confirmationKey = `${comment.legajo}:${comment.com_id}`;
+              return (
+                <article className="clothing-comment-review" key={confirmationKey}>
+                  <div className="my-clothing-heading">
+                    <div><strong>{comment.serial} · {comment.categoria}</strong><span>{comment.autor} ({comment.legajo}) · {comment.fecha}</span></div>
+                    <span className={`request-state ${isPending ? "request-pending" : comment.confirmado ? "request-approved" : ""}`}>
+                      {isPending ? "Pendiente" : hasRequest ? "Confirmada" : "Comentario"}
+                    </span>
+                  </div>
+                  <p className="clothing-comment-text">{comment.comentario}</p>
+                  {hasRequest && (
+                    <div className="request-state-details">
+                      <span>Estado actual: <strong>{comment.estado_actual}</strong></span>
+                      <span>Estado solicitado: <strong>{comment.estado_solicitado}</strong></span>
+                    </div>
+                  )}
+                  {comment.confirmado && <small className="field-note">Confirmado por {comment.confirmado_por_nombre || comment.confirmado_por} · {comment.fecha_confirmacion}</small>}
+                  {isPending && (
+                    <button className="button button-primary" type="button" onClick={() => confirmRequest(comment)} disabled={confirmingCommentId === confirmationKey}>
+                      {confirmingCommentId === confirmationKey ? "Confirmando…" : `Confirmar cambio a ${comment.estado_solicitado}`}
+                    </button>
+                  )}
+                </article>
+              );
+            })}
+            {!loading && !reviewComments.length && <p className="empty-state">No hay comentarios ni solicitudes.</p>}
+            {loading && <p className="empty-state">Cargando comentarios y solicitudes…</p>}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ClothingAssignmentsSection() {
+  const [assignmentTab, setAssignmentTab] = useState("assign");
+  const [assignees, setAssignees] = useState([]);
+  const [items, setItems] = useState([]);
+  const [assignmentSearch, setAssignmentSearch] = useState("");
+  const [assignmentLegajo, setAssignmentLegajo] = useState("");
+  const [assignmentIds, setAssignmentIds] = useState([]);
+  const [returnIds, setReturnIds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    async function loadAssignments() {
+      try {
+        const [assigneeList, itemList] = await Promise.all([
+          request("/api/clothing/assignees"),
+          request("/api/clothing/items"),
+        ]);
+        setAssignees(assigneeList);
+        setItems(itemList);
+      } catch (cause) {
+        setError(cause.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+    loadAssignments();
+  }, []);
+
+  const assignmentQuery = assignmentSearch.trim().toLocaleLowerCase();
+  const matchesAssignmentSearch = (item) => !assignmentQuery
+    || item.serial.toLocaleLowerCase().includes(assignmentQuery)
+    || item.categoria.toLocaleLowerCase().includes(assignmentQuery)
+    || (item.asignado_a || "").toLocaleLowerCase().includes(assignmentQuery);
+  const assignableItems = items.filter((item) => (
+    !item.inactivo
+    && !item.asignado_legajo
+    && item.estado.toLocaleLowerCase() === "disponible"
+    && matchesAssignmentSearch(item)
+  ));
+  const assignedItems = items.filter((item) => (
+    !item.inactivo && Boolean(item.asignado_legajo) && matchesAssignmentSearch(item)
+  ));
+  const allAssignableSelected = assignableItems.length > 0
+    && assignableItems.every((item) => assignmentIds.includes(item.ropa_id));
+  const allAssignedSelected = assignedItems.length > 0
+    && assignedItems.every((item) => returnIds.includes(item.ropa_id));
+
+  async function assignSelectedItems() {
+    if (!assignmentLegajo || !assignmentIds.length) return;
+    const assignee = assignees.find((user) => user.legajo === assignmentLegajo);
+    if (!assignee) {
+      setError("Seleccione un usuario activo para asignar las prendas.");
+      return;
+    }
+    const assigneeName = `${assignee.nombres} ${assignee.apellidos}`;
+    if (!window.confirm(`¿Asignar ${assignmentIds.length} prenda(s) a ${assigneeName}?`)) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const updatedItems = await request("/api/clothing/assignments", {
+        method: "POST",
+        body: JSON.stringify({ legajo: assignmentLegajo, ropa_ids: assignmentIds }),
+      });
+      const updatesById = new Map(updatedItems.map((item) => [item.ropa_id, item]));
+      setItems((current) => current.map((item) => updatesById.get(item.ropa_id) || item));
+      setAssignmentIds([]);
+      setNotice(`${updatedItems.length} prenda${updatedItems.length === 1 ? "" : "s"} asignada${updatedItems.length === 1 ? "" : "s"} a ${assigneeName}.`);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function returnSelectedItems() {
+    if (!returnIds.length) return;
+    if (!window.confirm(`¿Devolver ${returnIds.length} prenda(s) al stock disponible?`)) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const updatedItems = await request("/api/clothing/returns", {
+        method: "POST",
+        body: JSON.stringify({ ropa_ids: returnIds }),
+      });
+      const updatesById = new Map(updatedItems.map((item) => [item.ropa_id, item]));
+      setItems((current) => current.map((item) => updatesById.get(item.ropa_id) || item));
+      setReturnIds([]);
+      setNotice(`${updatedItems.length} prenda${updatedItems.length === 1 ? "" : "s"} devuelta${updatedItems.length === 1 ? "" : "s"} al stock.`);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function toggleVisibleAssignmentItems(checked) {
+    const visibleIds = new Set(assignableItems.map((item) => item.ropa_id));
+    setAssignmentIds((current) => checked
+      ? [...new Set([...current, ...visibleIds])]
+      : current.filter((id) => !visibleIds.has(id)));
+  }
+
+  function toggleAssignmentItem(ropaId, checked) {
+    setAssignmentIds((current) => checked
+      ? [...new Set([...current, ropaId])]
+      : current.filter((id) => id !== ropaId));
+  }
+
+  function toggleVisibleReturnItems(checked) {
+    const visibleIds = new Set(assignedItems.map((item) => item.ropa_id));
+    setReturnIds((current) => checked
+      ? [...new Set([...current, ...visibleIds])]
+      : current.filter((id) => !visibleIds.has(id)));
+  }
+
+  function toggleReturnItem(ropaId, checked) {
+    setReturnIds((current) => checked
+      ? [...new Set([...current, ropaId])]
+      : current.filter((id) => id !== ropaId));
+  }
+
+  return (
+    <div className="content-stack">
+      {(error || notice) && (
+        <div className={`feedback ${error ? "feedback-error" : "feedback-success"}`} role="status">
+          {error || notice}
+        </div>
+      )}
+      <section className="panel inventory-panel">
+        <div className="section-heading inventory-heading">
+          <div><p className="eyebrow">Prendas y personal</p><h2>Asignación de prendas</h2></div>
+          <span className="count-badge">{items.filter((item) => item.asignado_legajo && !item.inactivo).length} asignadas</span>
+        </div>
+        <p className="permission-help">Asigne prendas disponibles a un usuario o gestione la devolución de las que ya están en uso.</p>
+        <div className="inventory-tabs assignment-tabs" role="tablist" aria-label="Operaciones de asignación">
+          <button id="assignment-tab-assign" type="button" role="tab" aria-selected={assignmentTab === "assign"} aria-controls="assignment-panel-assign" className={assignmentTab === "assign" ? "selected" : ""} onClick={() => setAssignmentTab("assign")}>Asignar prendas</button>
+          <button id="assignment-tab-return" type="button" role="tab" aria-selected={assignmentTab === "return"} aria-controls="assignment-panel-return" className={assignmentTab === "return" ? "selected" : ""} onClick={() => setAssignmentTab("return")}>Devolver al stock</button>
+        </div>
+
+        {assignmentTab === "assign" && (
+          <section id="assignment-panel-assign" className="assignment-subsection" role="tabpanel" aria-labelledby="assignment-tab-assign">
+            <div className="section-heading assignment-subheading">
+              <div><h3>Asignar stock disponible</h3><span className="field-note">{assignableItems.length} prendas disponibles</span></div>
+              <button className="button button-primary" type="button" onClick={assignSelectedItems} disabled={saving || !assignmentLegajo || !assignmentIds.length}>
+                {saving ? "Procesando…" : `Asignar seleccionadas (${assignmentIds.length})`}
+              </button>
+            </div>
+            <p className="permission-help">Seleccione un usuario y marque hasta 500 prendas para asociarlas en una operación. Las prendas asignadas pasan al estado “En uso”.</p>
+            <label className="assignment-user-select">
+              Usuario destinatario
+              <select value={assignmentLegajo} onChange={(event) => setAssignmentLegajo(event.target.value)} disabled={saving}>
+                <option value="">Seleccione un usuario activo</option>
+                {assignees.map((user) => (
+                  <option key={user.legajo} value={user.legajo}>{user.apellidos}, {user.nombres} ({user.legajo})</option>
+                ))}
+              </select>
+            </label>
+            <label className="assignment-search">
+              Buscar prendas
+              <input
+                type="search"
+                placeholder="Buscar por serial o categoría"
+                value={assignmentSearch}
+                onChange={(event) => setAssignmentSearch(event.target.value)}
+              />
+            </label>
+            {!assignees.length && !loading && <p className="muted-state">No hay usuarios activos para asignar prendas.</p>}
+            <div className="table-scroll">
+              <table className="assignment-table">
+                <thead><tr>
+                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas disponibles visibles" checked={allAssignableSelected} disabled={saving || !assignableItems.length} onChange={(event) => toggleVisibleAssignmentItems(event.target.checked)} /></th>
+                  <th>Serial</th><th>Categoría</th><th>Estado</th>
+                </tr></thead>
+                <tbody>
+                  {assignableItems.map((item) => (
+                    <tr key={item.ropa_id}>
+                      <td><input type="checkbox" aria-label={`Seleccionar ${item.serial} para asignar`} checked={assignmentIds.includes(item.ropa_id)} disabled={saving} onChange={(event) => toggleAssignmentItem(item.ropa_id, event.target.checked)} /></td>
+                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.estado}</td>
+                    </tr>
+                  ))}
+                  {!loading && !assignableItems.length && <tr><td className="empty-state" colSpan="4">No hay prendas disponibles que coincidan con la búsqueda.</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan="4">Cargando prendas…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {assignmentTab === "return" && (
+          <section id="assignment-panel-return" className="assignment-subsection" role="tabpanel" aria-labelledby="assignment-tab-return">
+            <div className="section-heading assignment-subheading">
+              <div><h3>Prendas asignadas</h3><span className="field-note">{assignedItems.length} prendas en uso</span></div>
+              <button className="button button-quiet" type="button" onClick={returnSelectedItems} disabled={saving || !returnIds.length}>
+                {saving ? "Procesando…" : `Devolver seleccionadas (${returnIds.length})`}
+              </button>
+            </div>
+            <p className="permission-help">Seleccione las prendas que recibe para cerrar su asignación y devolverlas al estado “Disponible”.</p>
+            <label className="assignment-search">
+              Buscar prendas o usuario
+              <input
+                type="search"
+                placeholder="Buscar por serial, categoría o usuario"
+                value={assignmentSearch}
+                onChange={(event) => setAssignmentSearch(event.target.value)}
+              />
+            </label>
+            <div className="table-scroll">
+              <table className="assignment-table">
+                <thead><tr>
+                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas asignadas visibles" checked={allAssignedSelected} disabled={saving || !assignedItems.length} onChange={(event) => toggleVisibleReturnItems(event.target.checked)} /></th>
+                  <th>Serial</th><th>Categoría</th><th>Usuario</th><th>Legajo</th>
+                </tr></thead>
+                <tbody>
+                  {assignedItems.map((item) => (
+                    <tr key={item.ropa_id}>
+                      <td><input type="checkbox" aria-label={`Seleccionar ${item.serial} para devolver`} checked={returnIds.includes(item.ropa_id)} disabled={saving} onChange={(event) => toggleReturnItem(item.ropa_id, event.target.checked)} /></td>
+                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.asignado_a}</td><td>{item.asignado_legajo}</td>
+                    </tr>
+                  ))}
+                  {!loading && !assignedItems.length && <tr><td className="empty-state" colSpan="5">No hay prendas asignadas que coincidan con la búsqueda.</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan="5">Cargando asignaciones…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function InventorySection({ canManageStock }) {
   const [tab, setTab] = useState("items");
   const [categories, setCategories] = useState([]);
   const [providers, setProviders] = useState([]);
@@ -911,13 +1384,17 @@ function InventorySection() {
   const selectableFilteredItems = filteredItems.filter((item) => !item.inactivo);
   const allFilteredSelected = selectableFilteredItems.length > 0
     && selectableFilteredItems.every((item) => selectedIds.includes(item.ropa_id));
+  const editingItem = items.find((item) => item.ropa_id === editingId);
 
   async function loadInventory() {
     setLoading(true);
     try {
+      const providerListRequest = canManageStock
+        ? request("/api/providers")
+        : Promise.resolve([]);
       const [categoryList, providerList, stateList, itemList, historyList] = await Promise.all([
         request("/api/clothing/categories"),
-        request("/api/providers"),
+        providerListRequest,
         request("/api/clothing/states"),
         request("/api/clothing/items"),
         request("/api/clothing/history"),
@@ -1119,12 +1596,12 @@ function InventorySection() {
         </div>
         <div className="inventory-tabs" role="tablist" aria-label="Secciones de stock">
           <button type="button" className={tab === "items" ? "selected" : ""} onClick={() => setTab("items")}>Prendas</button>
-          <button type="button" className={tab === "categories" ? "selected" : ""} onClick={() => setTab("categories")}>Categorías</button>
-          <button type="button" className={tab === "labels" ? "selected" : ""} onClick={() => setTab("labels")}>Etiquetas</button>
+          {canManageStock && <button type="button" className={tab === "categories" ? "selected" : ""} onClick={() => setTab("categories")}>Categorías</button>}
+          {canManageStock && <button type="button" className={tab === "labels" ? "selected" : ""} onClick={() => setTab("labels")}>Etiquetas</button>}
           <button type="button" className={tab === "history" ? "selected" : ""} onClick={() => setTab("history")}>Historial</button>
         </div>
 
-        {tab === "categories" && (
+        {canManageStock && tab === "categories" && (
           <div className="inventory-section">
             <div className="section-heading"><div><p className="eyebrow">Clasificación</p><h2>Categorías de prendas</h2></div></div>
             <form className="category-form" onSubmit={saveCategory}>
@@ -1150,10 +1627,10 @@ function InventorySection() {
         {tab === "items" && (
           <div className="inventory-section">
             <div className="section-heading"><div><p className="eyebrow">Existencias</p><h2>Prendas cargadas</h2></div>
-              <button className="button button-primary" type="button" onClick={beginCreateItem} disabled={!categories.length || !states.length}>Nueva prenda</button>
+              {canManageStock && <button className="button button-primary" type="button" onClick={beginCreateItem} disabled={!categories.length || !states.length}>Nueva prenda</button>}
             </div>
-            {!categories.length && <p className="muted-state">Primero cree una categoría para cargar prendas.</p>}
-            {showItemForm && (
+            {canManageStock && !categories.length && <p className="muted-state">Primero cree una categoría para cargar prendas.</p>}
+            {canManageStock && showItemForm && (
               <form className="inventory-form" onSubmit={saveItem}>
                 <label>Categoría
                   <select value={form.ropatipo_id} onChange={(event) => setForm({ ...form, ropatipo_id: event.target.value })} disabled={Boolean(editingId)} required>
@@ -1171,9 +1648,10 @@ function InventorySection() {
                   </select>
                 </label>
                 <label>Estado
-                  <select value={form.estado_id} onChange={(event) => setForm({ ...form, estado_id: event.target.value })} required>
+                  <select value={form.estado_id} onChange={(event) => setForm({ ...form, estado_id: event.target.value })} disabled={Boolean(editingItem?.asignado_legajo)} required>
                     {states.map((state) => <option key={state.estado_id} value={state.estado_id}>{state.nombre}</option>)}
                   </select>
+                  {editingItem?.asignado_legajo && <small className="field-note">Devuelva la prenda al stock para cambiar su estado.</small>}
                 </label>
                 <label>Fin de garantía<input type="date" value={form.fecha_garantia} onChange={(event) => setForm({ ...form, fecha_garantia: event.target.value })} /></label>
                 <label>Vencimiento<input type="date" value={form.fecha_vencimiento} onChange={(event) => setForm({ ...form, fecha_vencimiento: event.target.value })} /></label>
@@ -1221,32 +1699,33 @@ function InventorySection() {
             <div className="table-scroll">
               <table>
                 <thead><tr>
-                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas visibles" checked={allFilteredSelected} onChange={(event) => toggleVisibleItems(event.target.checked)} /></th>
-                  <th>Serial</th><th>Categoría</th><th>Proveedor</th><th>Estado</th><th>Garantía</th><th>Vencimiento</th><th>Situación</th><th>Etiquetas</th><th><span className="sr-only">Acciones</span></th>
+                  {canManageStock && <th><input type="checkbox" aria-label="Seleccionar todas las prendas visibles" checked={allFilteredSelected} onChange={(event) => toggleVisibleItems(event.target.checked)} /></th>}
+                  <th>Serial</th><th>Categoría</th><th>Proveedor</th><th>Estado</th><th>Asignado a</th><th>Garantía</th><th>Vencimiento</th><th>Situación</th><th>Etiquetas</th>
+                  {canManageStock && <th><span className="sr-only">Acciones</span></th>}
                 </tr></thead>
                 <tbody>
                   {filteredItems.map((item) => (
                     <tr key={item.ropa_id} className={item.inactivo ? "row-inactive" : ""}>
-                      <td><input type="checkbox" aria-label={`Seleccionar etiqueta ${item.serial}`} checked={selectedIds.includes(item.ropa_id)} disabled={item.inactivo} onChange={(event) => toggleItemSelection(item.ropa_id, event.target.checked)} /></td>
-                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.proveedor || "—"}{item.proveedor_inactivo && <small className="table-subtext">Proveedor dado de baja</small>}</td><td>{item.estado}</td>
+                      {canManageStock && <td><input type="checkbox" aria-label={`Seleccionar etiqueta ${item.serial}`} checked={selectedIds.includes(item.ropa_id)} disabled={item.inactivo} onChange={(event) => toggleItemSelection(item.ropa_id, event.target.checked)} /></td>}
+                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.proveedor || "—"}{item.proveedor_inactivo && <small className="table-subtext">Proveedor dado de baja</small>}</td><td>{item.estado}</td><td>{item.asignado_a || "—"}{item.asignado_legajo && <small className="table-subtext">{item.asignado_legajo}</small>}</td>
                       <td>{item.fecha_garantia || "—"}</td><td>{item.fecha_vencimiento || "—"}</td>
                       <td><span className={`status-pill ${item.inactivo ? "status-inactive" : "status-active"}`}><span className="status-dot" />{item.inactivo ? "Baja" : "Activa"}</span></td>
                       <td className="stock-flags">
                         <span className={`stock-flag ${item.impreso ? "stock-flag-printed" : "stock-flag-pending"}`}>{item.impreso ? "Impresa" : "Sin imprimir"}</span>
                         {wasRecentlyLoaded(item) && <span className="stock-flag stock-flag-new" title={`Cargada: ${item.fecha_carga}`}>Nueva</span>}
                       </td>
-                      <td className="actions-cell">{!item.inactivo && <><button className="text-button" type="button" onClick={() => beginEditItem(item)}>Modificar</button><button className="text-button text-danger" type="button" onClick={() => deactivateItem(item)}>Dar de baja</button></>}</td>
+                      {canManageStock && <td className="actions-cell">{!item.inactivo && <><button className="text-button" type="button" onClick={() => beginEditItem(item)}>Modificar</button><button className="text-button text-danger" type="button" onClick={() => deactivateItem(item)}>Dar de baja</button></>}</td>}
                     </tr>
                   ))}
-                  {!loading && !filteredItems.length && <tr><td className="empty-state" colSpan="10">{items.length && hasActiveFilters ? "No hay prendas que coincidan con la búsqueda y los filtros." : "Todavía no hay prendas cargadas."}</td></tr>}
-                  {loading && <tr><td className="empty-state" colSpan="10">Cargando stock…</td></tr>}
+                  {!loading && !filteredItems.length && <tr><td className="empty-state" colSpan={canManageStock ? 11 : 9}>{items.length && hasActiveFilters ? "No hay prendas que coincidan con la búsqueda y los filtros." : "Todavía no hay prendas cargadas."}</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan={canManageStock ? 11 : 9}>Cargando stock…</td></tr>}
                 </tbody>
               </table>
             </div>
           </div>
         )}
 
-        {tab === "labels" && (
+        {canManageStock && tab === "labels" && (
           <div className="inventory-section label-section">
             <div className="section-heading">
               <div><p className="eyebrow">Planilla imprimible</p><h2>Etiquetas seleccionadas</h2></div>
@@ -1301,6 +1780,46 @@ function InventorySection() {
   );
 }
 
+const SECTION_ROUTES = {
+  users: "/users",
+  permissions: "/permissions",
+  history: "/history",
+  inventory: "/inventory",
+  assignments: "/assignments",
+  providers: "/providers",
+  "my-clothing": "/my-clothing",
+};
+
+function getUserCapabilities(user) {
+  const permissions = new Set(user.permissions);
+  const canManageStock = user.is_admin || permissions.has("Gestionar stock");
+  const canManageUsers = user.is_admin || permissions.has("Gestionar usuarios");
+  const canManagePermissions = user.is_admin || permissions.has("Gestionar permisos");
+  return {
+    canManageUsers,
+    canManagePermissions,
+    canManageStock,
+    canAccessStock: canManageStock || permissions.has("Consultar stock sin modificarlo"),
+    canManageProviders: canManageStock || permissions.has("Gestionar proveedores y catálogos"),
+    canManageAssignments: canManageStock || permissions.has("Gestionar asignaciones y devoluciones"),
+    canReviewRequests: canManageStock || permissions.has("Revisar solicitudes de prendas"),
+    canViewHistory: canManageUsers
+      || canManagePermissions
+      || permissions.has("Ver historial de usuarios y permisos"),
+  };
+}
+
+function getDefaultSection(user) {
+  const capabilities = getUserCapabilities(user);
+  if (capabilities.canManageUsers) return "users";
+  if (capabilities.canManagePermissions) return "permissions";
+  if (capabilities.canAccessStock) return "inventory";
+  if (capabilities.canManageProviders) return "providers";
+  if (capabilities.canManageAssignments) return "assignments";
+  if (capabilities.canViewHistory) return "history";
+  return "my-clothing";
+}
+
 export default function App() {
   const [path, setPath] = useState(window.location.pathname);
   const [session, setSession] = useState(
@@ -1311,7 +1830,9 @@ export default function App() {
       ? "permissions"
       : window.location.pathname === "/inventory" ? "inventory"
         : window.location.pathname === "/history" ? "history"
-          : window.location.pathname === "/providers" ? "providers" : "users",
+          : window.location.pathname === "/providers" ? "providers"
+            : window.location.pathname === "/assignments" ? "assignments"
+              : window.location.pathname === "/my-clothing" ? "my-clothing" : "users",
   );
   const [mobileMenu, setMobileMenu] = useState(false);
   const [sessionError, setSessionError] = useState("");
@@ -1334,7 +1855,9 @@ export default function App() {
       setActiveSection(currentPath === "/permissions" ? "permissions"
         : currentPath === "/inventory" ? "inventory"
           : currentPath === "/history" ? "history"
-            : currentPath === "/providers" ? "providers" : "users");
+            : currentPath === "/providers" ? "providers"
+              : currentPath === "/assignments" ? "assignments"
+                : currentPath === "/my-clothing" ? "my-clothing" : "users");
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -1345,7 +1868,7 @@ export default function App() {
       setSession(null);
       return;
     }
-    if (path !== "/users" && path !== "/permissions" && path !== "/inventory" && path !== "/history" && path !== "/providers") {
+    if (path !== "/users" && path !== "/permissions" && path !== "/inventory" && path !== "/history" && path !== "/providers" && path !== "/assignments" && path !== "/my-clothing") {
       window.history.replaceState({}, "", "/");
       setPath("/");
       setSession(null);
@@ -1356,36 +1879,30 @@ export default function App() {
     request("/api/session")
       .then((user) => {
         if (active) {
-          const canManageUsers = user.is_admin || user.permissions.includes("Gestionar usuarios");
-          const canManagePermissions = user.is_admin || user.permissions.includes("Gestionar permisos");
-          const canManageStock = user.is_admin || user.permissions.includes("Gestionar stock");
-          const canViewHistory = canManageUsers || canManagePermissions;
-          const routeAllowed = path === "/users"
-            ? canManageUsers
-            : path === "/permissions" ? canManagePermissions
-              : path === "/inventory" || path === "/providers" ? canManageStock
-                : canViewHistory;
+          const {
+            canManageUsers,
+            canManagePermissions,
+            canAccessStock,
+            canManageProviders,
+            canManageAssignments,
+            canViewHistory,
+          } = getUserCapabilities(user);
+          const routeAllowed = path === "/my-clothing"
+            || (path === "/users" && canManageUsers)
+            || (path === "/permissions" && canManagePermissions)
+            || (path === "/inventory" && canAccessStock)
+            || (path === "/providers" && canManageProviders)
+            || (path === "/assignments" && canManageAssignments)
+            || (path === "/history" && canViewHistory);
           if (routeAllowed) {
             setSession(user);
-          } else if (canManageUsers) {
-            window.history.replaceState({}, "", "/users");
-            setPath("/users");
-            setActiveSection("users");
-            setSession(user);
-          } else if (canManagePermissions) {
-            window.history.replaceState({}, "", "/permissions");
-            setPath("/permissions");
-            setActiveSection("permissions");
-            setSession(user);
-          } else if (canManageStock) {
-            window.history.replaceState({}, "", "/inventory");
-            setPath("/inventory");
-            setActiveSection("inventory");
-            setSession(user);
           } else {
-            window.history.replaceState({}, "", "/");
-            setPath("/");
-            setSession(null);
+            const defaultSection = getDefaultSection(user);
+            const destination = SECTION_ROUTES[defaultSection];
+            window.history.replaceState({}, "", destination);
+            setPath(destination);
+            setActiveSection(defaultSection);
+            setSession(user);
           }
         }
       })
@@ -1403,11 +1920,7 @@ export default function App() {
   }, [path]);
 
   function navigateToSection(section) {
-    const destination = section === "permissions"
-      ? "/permissions"
-      : section === "inventory" ? "/inventory"
-        : section === "history" ? "/history"
-          : section === "providers" ? "/providers" : "/users";
+    const destination = SECTION_ROUTES[section] || SECTION_ROUTES.users;
     window.history.pushState({}, "", destination);
     setPath(destination);
     setActiveSection(section);
@@ -1415,21 +1928,11 @@ export default function App() {
   }
 
   function login(user) {
-    const section = user.is_admin || user.permissions.includes("Gestionar usuarios")
-      ? "users"
-      : user.permissions.includes("Gestionar permisos")
-        ? "permissions"
-        : user.permissions.includes("Gestionar stock") ? "inventory" : null;
-    if (!section) {
-      setSessionError("Su cuenta no tiene permisos de acceso. Contacte a un administrador.");
-      return "Su cuenta no tiene permisos de acceso. Contacte a un administrador.";
-    }
+    const section = getDefaultSection(user);
     setSession(user);
     setSessionError("");
     setActiveSection(section);
-    const destination = section === "permissions"
-      ? "/permissions"
-      : section === "inventory" ? "/inventory" : "/users";
+    const destination = SECTION_ROUTES[section];
     window.history.pushState({}, "", destination);
     setPath(destination);
     return null;
@@ -1455,18 +1958,30 @@ export default function App() {
     return <Login onLogin={login} initialError={sessionError} />;
   }
 
-  const canManageUsers = session.is_admin || session.permissions.includes("Gestionar usuarios");
-  const canManagePermissions = session.is_admin || session.permissions.includes("Gestionar permisos");
-  const canManageStock = session.is_admin || session.permissions.includes("Gestionar stock");
-  const canViewHistory = canManageUsers || canManagePermissions;
+  const {
+    canManageUsers,
+    canManagePermissions,
+    canManageStock,
+    canAccessStock,
+    canManageProviders,
+    canManageAssignments,
+    canReviewRequests,
+    canViewHistory,
+  } = getUserCapabilities(session);
   const hasActiveSectionAccess = activeSection === "users"
     ? canManageUsers
     : activeSection === "permissions" ? canManagePermissions
-      : activeSection === "history" ? canViewHistory : canManageStock;
+      : activeSection === "history" ? canViewHistory
+        : activeSection === "inventory" ? canAccessStock
+          : activeSection === "assignments" ? canManageAssignments
+            : activeSection === "providers" ? canManageProviders
+              : activeSection === "my-clothing" ? true : false;
   const sectionTitles = {
     users: "Gestión de usuarios",
     permissions: "Gestión de permisos",
-    inventory: "Gestión de stock",
+    inventory: canManageStock ? "Gestión de stock" : "Consulta de stock",
+    assignments: "Asignación de prendas",
+    "my-clothing": "Mis prendas",
     history: "Historial de gestión",
     providers: "Gestión de proveedores",
   };
@@ -1477,11 +1992,13 @@ export default function App() {
       <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
         <div className="sidebar-brand"><div className="brand-mark brand-mark-small" aria-hidden="true">B</div><div><strong>Bomberos</strong><small>Administración</small></div></div>
         <nav id="primary-navigation" className="side-nav" aria-label="Navegación principal">
+          <button className={`nav-item ${activeSection === "my-clothing" ? "active" : ""}`} type="button" onClick={() => navigateToSection("my-clothing")}><span aria-hidden="true">M</span>Mis prendas</button>
           {canManageUsers && <button className={`nav-item ${activeSection === "users" ? "active" : ""}`} type="button" onClick={() => navigateToSection("users")}><span aria-hidden="true">P</span>Gestión de usuarios</button>}
           {canManagePermissions && <button className={`nav-item ${activeSection === "permissions" ? "active" : ""}`} type="button" onClick={() => navigateToSection("permissions")}><span aria-hidden="true">C</span>Gestión de permisos</button>}
           {canViewHistory && <button className={`nav-item ${activeSection === "history" ? "active" : ""}`} type="button" onClick={() => navigateToSection("history")}><span aria-hidden="true">H</span>Historial</button>}
-          {canManageStock && <button className={`nav-item ${activeSection === "inventory" ? "active" : ""}`} type="button" onClick={() => navigateToSection("inventory")}><span aria-hidden="true">R</span>Gestión de stock</button>}
-          {canManageStock && <button className={`nav-item ${activeSection === "providers" ? "active" : ""}`} type="button" onClick={() => navigateToSection("providers")}><span aria-hidden="true">V</span>Proveedores</button>}
+          {canAccessStock && <button className={`nav-item ${activeSection === "inventory" ? "active" : ""}`} type="button" onClick={() => navigateToSection("inventory")}><span aria-hidden="true">R</span>{canManageStock ? "Gestión de stock" : "Consulta de stock"}</button>}
+          {canManageAssignments && <button className={`nav-item ${activeSection === "assignments" ? "active" : ""}`} type="button" onClick={() => navigateToSection("assignments")}><span aria-hidden="true">A</span>Asignación de prendas</button>}
+          {canManageProviders && <button className={`nav-item ${activeSection === "providers" ? "active" : ""}`} type="button" onClick={() => navigateToSection("providers")}><span aria-hidden="true">V</span>Proveedores</button>}
         </nav>
         <div className="sidebar-user"><div className="permission-avatar">{session.nombres.charAt(0)}{session.apellidos.charAt(0)}</div><div><strong>{session.nombres} {session.apellidos}</strong><small>{session.legajo}</small></div><button type="button" onClick={logout} title="Cerrar sesión">Salir</button></div>
       </aside>
@@ -1495,8 +2012,10 @@ export default function App() {
           ? activeSection === "users"
             ? <UsersSection />
             : activeSection === "permissions" ? <PermissionsSection />
-              : activeSection === "inventory" ? <InventorySection />
-                : activeSection === "providers" ? <ProvidersSection /> : <UserHistorySection />
+              : activeSection === "inventory" ? <InventorySection canManageStock={canManageStock} />
+                : activeSection === "assignments" ? <ClothingAssignmentsSection />
+                  : activeSection === "my-clothing" ? <MyClothingSection canReviewRequests={canReviewRequests} />
+                    : activeSection === "providers" ? <ProvidersSection /> : <UserHistorySection />
           : <section className="panel permission-editor"><h2>Sin permisos asignados</h2><p className="muted-state">Contacte a un administrador para solicitar acceso.</p></section>}
       </main>
     </div>

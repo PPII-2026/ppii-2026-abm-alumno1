@@ -1,6 +1,9 @@
 {
   "ExpandedNodes": [
-    ""
+    "",
+    "\\backend",
+    "\\frontend",
+    "\\frontend\\src"
   ],
   "PreviewInSolutionExplorer": false
 }

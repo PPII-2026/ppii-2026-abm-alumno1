@@ -63,13 +63,37 @@ interfaz. El cierre de sesión invalida la sesión. En instalaciones detrás de
 HTTPS, configura `BOMBEROS_COOKIE_SECURE=1` en el proceso de la API para marcar
 la cookie como `Secure`.
 La ruta `/` siempre muestra el inicio de sesión. Después de ingresar, las
-secciones están disponibles en `/users` y `/permissions`; el menú lateral y
-el historial del navegador permiten navegar entre ellas mientras la sesión
-siga activa.
+secciones están disponibles en `/users`, `/permissions`, `/inventory` y
+`/history`; el menú lateral y el historial del navegador permiten navegar
+entre ellas mientras la sesión siga activa.
+
+La gestión de usuarios permite combinar búsqueda con filtros de estado, reserva
+y rango. La sección **Historial** registra altas, modificaciones, bajas y
+asignaciones de permisos, con el actor, la fecha y los datos anteriores/nuevos.
+Los snapshots no incluyen contraseñas ni sus hashes. Pueden consultarlo quienes
+tengan permiso para gestionar usuarios o permisos.
 
 La sección de permisos muestra los permisos predefinidos del sistema con su
 nombre y descripción. Desde ella el administrador puede asignar o retirar
 permisos a usuarios activos sin modificar ni crear permisos.
+
+La sección **Gestión de stock** permite crear categorías con nombre e iniciales,
+cargar prendas, modificar su estado y fechas de garantía/vencimiento, darlas de
+baja y consultar el historial. El serial se asigna secuencialmente por
+categoría (por ejemplo, `CA-1`, `CA-2`) y no se reutiliza al dar de baja una
+prenda. Cada alta, modificación o baja guarda el usuario de sesión que realizó
+el movimiento y los datos anteriores/nuevos. Los estados iniciales son
+Disponible, En uso, En reparación y Dañado.
+La carga de prendas permite crear lotes de hasta 500 unidades con la misma
+categoría, estado y fechas de garantía/vencimiento; cada unidad recibe su
+serial consecutivo. El estado inicial es Disponible.
+La pestaña Etiquetas permite seleccionar prendas activas, imprimir una planilla
+en papel A4 o guardarla como PDF desde el diálogo del navegador, y confirmar
+la impresión para actualizar su estado. Las etiquetas incluyen serial, fin de
+garantía y vencimiento. El stock muestra si cada etiqueta ya fue impresa y
+marca las prendas como nuevas durante los primeros 7 días desde la carga. Las
+filas existentes antes de agregar `fecha_carga` no se marcan como nuevas
+porque no hay una fecha de carga histórica disponible.
 
 Para ejecutar las pruebas del backend:
 
@@ -83,8 +107,10 @@ python -m unittest discover -s tests
 - `ropa_stock`, `ropa_estado`, `ropa_tipo` y `proveedor`: inventario de ropa y
   sus catálogos.
 - `ropa_personal`: historial de asignaciones de ropa al personal.
+- `ropa_historial`: auditoría de altas, modificaciones y bajas del stock.
 - `ropa_comentario`: comentarios asociados a una persona y una prenda.
 - `perms` y `personal_perms`: permisos disponibles y permisos por persona.
+- `personal_historial`: auditoría de cambios en usuarios y asignaciones de permisos.
 
 `legajo` se almacena como texto para conservar posibles ceros iniciales. Los
 identificadores de las tablas principales usan `INTEGER PRIMARY KEY`; las

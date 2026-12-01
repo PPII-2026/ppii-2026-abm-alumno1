@@ -6,6 +6,18 @@ from pathlib import Path
 from typing import Any, Optional, Union
 from urllib.parse import parse_qs, unquote, urlparse
 
+from backend.inventory import (
+    create_clothing_category,
+    create_clothing_item,
+    create_clothing_items,
+    deactivate_clothing_item,
+    list_clothing_categories,
+    list_clothing_history,
+    list_clothing_items,
+    list_clothing_states,
+    mark_clothing_items_printed,
+    update_clothing_item,
+)
 from backend.users import (
     UserError,
     authenticate_user,
@@ -16,6 +28,7 @@ from backend.users import (
     get_session_user,
     list_permissions,
     list_ranks,
+    list_user_history,
     list_user_permissions,
     list_users,
     SESSION_TTL_SECONDS,
@@ -82,6 +95,25 @@ def make_handler(database_path: Path):
                 raise UserError("No tiene permisos para realizar esta acción.", 403)
             return user
 
+        def _require_any_permission(
+            self, permissions: tuple[str, ...]
+        ) -> dict[str, Any]:
+            token = self._session_token()
+            user = get_session_user(database_path, token) if token else None
+            if user is None:
+                raise UserError("Debe iniciar sesión para continuar.", 401)
+            if not user["is_admin"] and not any(
+                permission in user["permissions"] for permission in permissions
+            ):
+                raise UserError("No tiene permisos para realizar esta acción.", 403)
+            return user
+
+        @staticmethod
+        def _clothing_id(value: str) -> int:
+            if not value.isdecimal() or int(value) < 1:
+                raise UserError("El identificador de la prenda no es válido.")
+            return int(value)
+
         def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._add_cors_headers()
@@ -116,6 +148,28 @@ def make_handler(database_path: Path):
                     self._require_permission("Gestionar usuarios")
                     query = parse_qs(parsed.query).get("q", [""])[0]
                     self._send_json(200, list_users(database_path, query))
+                    return
+                if parsed.path == "/api/user-history":
+                    self._require_any_permission(
+                        ("Gestionar usuarios", "Gestionar permisos")
+                    )
+                    self._send_json(200, list_user_history(database_path))
+                    return
+                if parsed.path == "/api/clothing/categories":
+                    self._require_permission("Gestionar stock")
+                    self._send_json(200, list_clothing_categories(database_path))
+                    return
+                if parsed.path == "/api/clothing/states":
+                    self._require_permission("Gestionar stock")
+                    self._send_json(200, list_clothing_states(database_path))
+                    return
+                if parsed.path == "/api/clothing/items":
+                    self._require_permission("Gestionar stock")
+                    self._send_json(200, list_clothing_items(database_path))
+                    return
+                if parsed.path == "/api/clothing/history":
+                    self._require_permission("Gestionar stock")
+                    self._send_json(200, list_clothing_history(database_path))
                     return
                 self._send_json(404, {"error": "Ruta no encontrada."})
             except UserError as error:
@@ -157,12 +211,62 @@ def make_handler(database_path: Path):
                     "bomberos_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
                 )
                 return
+            if path == "/api/clothing/categories":
+                try:
+                    self._require_permission("Gestionar stock")
+                    self._send_json(
+                        201,
+                        create_clothing_category(database_path, self._body()),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/clothing/items":
+                try:
+                    actor = self._require_permission("Gestionar stock")
+                    self._send_json(
+                        201,
+                        create_clothing_item(
+                            database_path, actor["legajo"], self._body()
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/clothing/items/bulk":
+                try:
+                    actor = self._require_permission("Gestionar stock")
+                    self._send_json(
+                        201,
+                        create_clothing_items(
+                            database_path, actor["legajo"], self._body()
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/clothing/printed":
+                try:
+                    actor = self._require_permission("Gestionar stock")
+                    body = self._body()
+                    self._send_json(
+                        200,
+                        mark_clothing_items_printed(
+                            database_path, actor["legajo"], body.get("ropa_ids")
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if path != "/api/users":
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
             try:
-                self._require_permission("Gestionar usuarios")
-                self._send_json(201, create_user(database_path, self._body()))
+                actor = self._require_permission("Gestionar usuarios")
+                self._send_json(
+                    201,
+                    create_user(database_path, self._body(), actor["legajo"]),
+                )
             except UserError as error:
                 self._send_json(error.status_code, {"error": str(error)})
 
@@ -170,18 +274,38 @@ def make_handler(database_path: Path):
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
             if (
                 len(parts) == 4
+                and parts[:3] == ["api", "clothing", "items"]
+            ):
+                try:
+                    actor = self._require_permission("Gestionar stock")
+                    self._send_json(
+                        200,
+                        update_clothing_item(
+                            database_path,
+                            self._clothing_id(parts[3]),
+                            actor["legajo"],
+                            self._body(),
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if (
+                len(parts) == 4
                 and parts[:2] == ["api", "users"]
                 and parts[3] == "permissions"
             ):
                 try:
-                    self._require_permission("Gestionar permisos")
+                    actor = self._require_permission("Gestionar permisos")
                     body = self._body()
                     perm_ids = body.get("perm_ids")
                     if not isinstance(perm_ids, list):
                         raise UserError("La lista de permisos no es válida.")
                     self._send_json(
                         200,
-                        update_user_permissions(database_path, parts[2], perm_ids),
+                        update_user_permissions(
+                            database_path, parts[2], perm_ids, actor["legajo"]
+                        ),
                     )
                 except UserError as error:
                     self._send_json(error.status_code, {"error": str(error)})
@@ -190,15 +314,36 @@ def make_handler(database_path: Path):
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
             try:
-                self._require_permission("Gestionar usuarios")
+                actor = self._require_permission("Gestionar usuarios")
                 self._send_json(
-                    200, update_user(database_path, parts[2], self._body())
+                    200,
+                    update_user(
+                        database_path, parts[2], self._body(), actor["legajo"]
+                    ),
                 )
             except UserError as error:
                 self._send_json(error.status_code, {"error": str(error)})
 
         def do_PATCH(self) -> None:
             parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
+            if (
+                len(parts) == 5
+                and parts[:3] == ["api", "clothing", "items"]
+                and parts[4] == "deactivate"
+            ):
+                try:
+                    actor = self._require_permission("Gestionar stock")
+                    self._send_json(
+                        200,
+                        deactivate_clothing_item(
+                            database_path,
+                            self._clothing_id(parts[3]),
+                            actor["legajo"],
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if (
                 len(parts) != 4
                 or parts[:2] != ["api", "users"]
@@ -207,8 +352,11 @@ def make_handler(database_path: Path):
                 self._send_json(404, {"error": "Ruta no encontrada."})
                 return
             try:
-                self._require_permission("Gestionar usuarios")
-                self._send_json(200, deactivate_user(database_path, parts[2]))
+                actor = self._require_permission("Gestionar usuarios")
+                self._send_json(
+                    200,
+                    deactivate_user(database_path, parts[2], actor["legajo"]),
+                )
             except UserError as error:
                 self._send_json(error.status_code, {"error": str(error)})
 

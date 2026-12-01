@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import secrets
 import sqlite3
 import time
@@ -108,7 +109,79 @@ def list_users(database_path: Path, query: str = "") -> list[dict[str, Any]]:
     return users
 
 
-def create_user(database_path: Path, data: dict[str, Any]) -> dict[str, Any]:
+def _user_snapshot(
+    connection: sqlite3.Connection, legajo: str
+) -> Optional[dict[str, Any]]:
+    row = connection.execute(
+        """
+        SELECT p.legajo, p.nombres, p.apellidos, p.rango_id, r.nombre AS rango,
+               p.inactivo, p.reserva
+        FROM personal AS p
+        JOIN rango AS r ON r.rango_id = p.rango_id
+        WHERE p.legajo = ?
+        """,
+        (legajo,),
+    ).fetchone()
+    if row is None:
+        return None
+    snapshot = dict(row)
+    snapshot["inactivo"] = bool(snapshot["inactivo"])
+    snapshot["reserva"] = bool(snapshot["reserva"])
+    return snapshot
+
+
+def _permission_snapshot(
+    connection: sqlite3.Connection, legajo: str
+) -> list[dict[str, Any]]:
+    rows = connection.execute(
+        """
+        SELECT perm.perm_id, perm.nombre, perm.descripcion
+        FROM personal_perms AS pp
+        JOIN perms AS perm ON perm.perm_id = pp.perm_id
+        WHERE pp.legajo = ? AND pp.activo = 1
+        ORDER BY perm.nombre
+        """,
+        (legajo,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _record_user_history(
+    connection: sqlite3.Connection,
+    legajo: str,
+    actor_legajo: str,
+    tipo: str,
+    accion: str,
+    datos_anteriores: Optional[Any],
+    datos_nuevos: Optional[Any],
+) -> None:
+    user = _user_snapshot(connection, legajo)
+    actor = _user_snapshot(connection, actor_legajo)
+    if user is None or actor is None:
+        raise UserError("No se pudo identificar al usuario o al actor del cambio.", 404)
+    connection.execute(
+        """
+        INSERT INTO personal_historial
+            (legajo, tipo, accion, actor_legajo, actor_nombre, usuario_nombre,
+             datos_anteriores, datos_nuevos)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            legajo,
+            tipo,
+            accion,
+            actor_legajo,
+            "{} {}".format(actor["nombres"], actor["apellidos"]),
+            "{} {}".format(user["nombres"], user["apellidos"]),
+            json.dumps(datos_anteriores, ensure_ascii=False) if datos_anteriores is not None else None,
+            json.dumps(datos_nuevos, ensure_ascii=False) if datos_nuevos is not None else None,
+        ),
+    )
+
+
+def create_user(
+    database_path: Path, data: dict[str, Any], actor_legajo: Optional[str] = None
+) -> dict[str, Any]:
     legajo = _required_text(data, "legajo", "legajo")
     nombres = _required_text(data, "nombres", "nombres")
     apellidos = _required_text(data, "apellidos", "apellidos")
@@ -128,6 +201,16 @@ def create_user(database_path: Path, data: dict[str, Any]) -> dict[str, Any]:
                 """,
                 (legajo, nombres, apellidos, rango_id, _hash_password(password), reserva),
             )
+            if actor_legajo is not None:
+                _record_user_history(
+                    connection,
+                    legajo,
+                    actor_legajo,
+                    "usuario",
+                    "alta",
+                    None,
+                    _user_snapshot(connection, legajo),
+                )
     except sqlite3.IntegrityError as error:
         if "UNIQUE constraint failed: personal.legajo" in str(error):
             raise UserError("Ya existe un usuario con ese legajo.", 409) from error
@@ -139,7 +222,10 @@ def create_user(database_path: Path, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def update_user(
-    database_path: Path, legajo: str, data: dict[str, Any]
+    database_path: Path,
+    legajo: str,
+    data: dict[str, Any],
+    actor_legajo: Optional[str] = None,
 ) -> dict[str, Any]:
     nombres = _required_text(data, "nombres", "nombres")
     apellidos = _required_text(data, "apellidos", "apellidos")
@@ -154,6 +240,7 @@ def update_user(
         password_hashed = None
 
     with _connection(database_path) as connection:
+        before = _user_snapshot(connection, legajo)
         try:
             cursor = connection.execute(
                 """
@@ -170,17 +257,41 @@ def update_user(
             raise
         if cursor.rowcount == 0:
             raise UserError("No se encontró el usuario solicitado.", 404)
+        if actor_legajo is not None:
+            after = _user_snapshot(connection, legajo)
+            _record_user_history(
+                connection,
+                legajo,
+                actor_legajo,
+                "usuario",
+                "modificacion",
+                before,
+                after,
+            )
 
     return next(user for user in list_users(database_path) if user["legajo"] == legajo)
 
 
-def deactivate_user(database_path: Path, legajo: str) -> dict[str, Any]:
+def deactivate_user(
+    database_path: Path, legajo: str, actor_legajo: Optional[str] = None
+) -> dict[str, Any]:
     with _connection(database_path) as connection:
+        before = _user_snapshot(connection, legajo)
         cursor = connection.execute(
             "UPDATE personal SET inactivo = 1 WHERE legajo = ?", (legajo,)
         )
         if cursor.rowcount == 0:
             raise UserError("No se encontró el usuario solicitado.", 404)
+        if actor_legajo is not None and before is not None and not before["inactivo"]:
+            _record_user_history(
+                connection,
+                legajo,
+                actor_legajo,
+                "usuario",
+                "baja",
+                before,
+                _user_snapshot(connection, legajo),
+            )
     return next(user for user in list_users(database_path) if user["legajo"] == legajo)
 
 
@@ -368,7 +479,10 @@ def list_user_permissions(database_path: Path) -> list[dict[str, Any]]:
 
 
 def update_user_permissions(
-    database_path: Path, legajo: str, perm_ids: list[Any]
+    database_path: Path,
+    legajo: str,
+    perm_ids: list[Any],
+    actor_legajo: Optional[str] = None,
 ) -> dict[str, Any]:
     if not isinstance(perm_ids, list):
         raise UserError("La lista de permisos no es válida.")
@@ -385,6 +499,7 @@ def update_user_permissions(
         ).fetchone()
         if user_exists is None:
             raise UserError("No se encontró el usuario solicitado.", 404)
+        before = _permission_snapshot(connection, legajo)
         placeholders = ",".join("?" for _ in normalized_ids)
         if normalized_ids:
             valid_count = connection.execute(
@@ -406,9 +521,32 @@ def update_user_permissions(
             """,
             ((perm_id, legajo) for perm_id in normalized_ids),
         )
+        if actor_legajo is not None:
+            _record_user_history(
+                connection,
+                legajo,
+                actor_legajo,
+                "permisos",
+                "asignacion",
+                before,
+                _permission_snapshot(connection, legajo),
+            )
 
     return next(
         user
         for user in list_user_permissions(database_path)
         if user["legajo"] == legajo
     )
+
+
+def list_user_history(database_path: Path) -> list[dict[str, Any]]:
+    with _connection(database_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT historial_id, legajo, tipo, accion, fecha, actor_legajo,
+                   actor_nombre, usuario_nombre, datos_anteriores, datos_nuevos
+            FROM personal_historial
+            ORDER BY historial_id DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]

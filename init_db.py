@@ -28,6 +28,14 @@ DEFAULT_PERMISSIONS = (
     ("Administrador", "Acceso completo a la administración del sistema."),
     ("Gestionar usuarios", "Crear, modificar, consultar y dar de baja usuarios."),
     ("Gestionar permisos", "Asignar o quitar permisos a los usuarios."),
+    ("Gestionar stock", "Administrar categorías, prendas y el historial del stock."),
+)
+
+DEFAULT_CLOTHING_STATES = (
+    "Disponible",
+    "En uso",
+    "En reparación",
+    "Dañado",
 )
 
 
@@ -35,6 +43,21 @@ def connect_database(database_path: Path = DEFAULT_DATABASE) -> sqlite3.Connecti
     connection = sqlite3.connect(database_path)
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
+
+
+def _ensure_inventory_columns(connection: sqlite3.Connection) -> None:
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(ropa_stock)")
+    }
+    if "fecha_carga" not in columns:
+        connection.execute("ALTER TABLE ropa_stock ADD COLUMN fecha_carga TEXT")
+    if "impreso" not in columns:
+        connection.execute(
+            "ALTER TABLE ropa_stock ADD COLUMN impreso INTEGER NOT NULL DEFAULT 0 "
+            "CHECK (impreso IN (0, 1))"
+        )
+    if "fecha_impresion" not in columns:
+        connection.execute("ALTER TABLE ropa_stock ADD COLUMN fecha_impresion TEXT")
 
 
 def initialize_database(database_path: Path) -> None:
@@ -45,6 +68,7 @@ def initialize_database(database_path: Path) -> None:
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(schema)
+        _ensure_inventory_columns(connection)
         connection.executemany(
             "INSERT OR IGNORE INTO rango (nombre) VALUES (?)",
             ((rank,) for rank in DEFAULT_RANKS),
@@ -52,6 +76,10 @@ def initialize_database(database_path: Path) -> None:
         connection.executemany(
             "INSERT OR IGNORE INTO perms (nombre, descripcion) VALUES (?, ?)",
             DEFAULT_PERMISSIONS,
+        )
+        connection.executemany(
+            "INSERT OR IGNORE INTO ropa_estado (nombre) VALUES (?)",
+            ((state,) for state in DEFAULT_CLOTHING_STATES),
         )
         if (
             database_path == DEFAULT_DATABASE

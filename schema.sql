@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS ropa_stock (
     fecha_garantia TEXT,
     fecha_vencimiento TEXT,
     fecha_inactivo TEXT,
+    fecha_carga TEXT,
+    impreso INTEGER NOT NULL DEFAULT 0 CHECK (impreso IN (0, 1)),
+    fecha_impresion TEXT,
     proveedor_id INTEGER,
     FOREIGN KEY (estado_id) REFERENCES ropa_estado (estado_id)
         ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -52,6 +55,22 @@ CREATE TABLE IF NOT EXISTS ropa_stock (
         ON UPDATE CASCADE ON DELETE RESTRICT,
     FOREIGN KEY (proveedor_id) REFERENCES proveedor (proveedor_id)
         ON UPDATE CASCADE ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS ropa_historial (
+    historial_id INTEGER PRIMARY KEY,
+    ropa_id INTEGER NOT NULL,
+    serial TEXT NOT NULL,
+    actor_legajo TEXT NOT NULL,
+    actor_nombre TEXT NOT NULL,
+    accion TEXT NOT NULL CHECK (accion IN ('alta', 'modificacion', 'baja')),
+    fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    datos_anteriores TEXT,
+    datos_nuevos TEXT,
+    FOREIGN KEY (ropa_id) REFERENCES ropa_stock (ropa_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    FOREIGN KEY (actor_legajo) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS ropa_personal (
@@ -112,14 +131,43 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
         ON UPDATE CASCADE ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS personal_historial (
+    historial_id INTEGER PRIMARY KEY,
+    legajo TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK (tipo IN ('usuario', 'permisos')),
+    accion TEXT NOT NULL,
+    fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actor_legajo TEXT NOT NULL,
+    actor_nombre TEXT NOT NULL,
+    usuario_nombre TEXT NOT NULL,
+    datos_anteriores TEXT,
+    datos_nuevos TEXT,
+    FOREIGN KEY (legajo) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    FOREIGN KEY (actor_legajo) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT
+);
+
 CREATE INDEX IF NOT EXISTS idx_personal_rango_id
     ON personal (rango_id);
+CREATE INDEX IF NOT EXISTS idx_personal_historial_legajo
+    ON personal_historial (legajo);
+CREATE INDEX IF NOT EXISTS idx_personal_historial_actor_legajo
+    ON personal_historial (actor_legajo);
+CREATE INDEX IF NOT EXISTS idx_personal_historial_fecha
+    ON personal_historial (fecha);
 CREATE INDEX IF NOT EXISTS idx_ropa_stock_estado_id
     ON ropa_stock (estado_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_stock_ropatipo_id
     ON ropa_stock (ropatipo_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_stock_proveedor_id
     ON ropa_stock (proveedor_id);
+CREATE INDEX IF NOT EXISTS idx_ropa_historial_ropa_id
+    ON ropa_historial (ropa_id);
+CREATE INDEX IF NOT EXISTS idx_ropa_historial_actor_legajo
+    ON ropa_historial (actor_legajo);
+CREATE INDEX IF NOT EXISTS idx_ropa_historial_fecha
+    ON ropa_historial (fecha);
 CREATE INDEX IF NOT EXISTS idx_ropa_personal_ropa_id
     ON ropa_personal (ropa_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_personal_legajo

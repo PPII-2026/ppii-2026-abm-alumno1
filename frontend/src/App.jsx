@@ -111,6 +111,186 @@ function ClothingCommentsList({ comments }) {
   );
 }
 
+function toLocalDateString(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function findUpcomingItems(items, dateField, noDateField, daysAhead) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + daysAhead);
+  const startDate = toLocalDateString(start);
+  const endDate = toLocalDateString(end);
+
+  return items.filter((item) => (
+    !item.inactivo
+    && !item[noDateField]
+    && item[dateField]
+    && item[dateField] >= startDate
+    && item[dateField] <= endDate
+  )).sort((left, right) => (
+    left[dateField].localeCompare(right[dateField])
+    || left.serial.localeCompare(right.serial, undefined, { numeric: true })
+  ));
+}
+
+function formatAlertDate(value) {
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("es-AR", { dateStyle: "medium" }).format(date);
+}
+
+function AlertToasts({ session, canAccessStock, canReviewRequests }) {
+  const [stockItems, setStockItems] = useState([]);
+  const [comments, setComments] = useState([]);
+  const [loadErrors, setLoadErrors] = useState({});
+  const [dismissedIds, setDismissedIds] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    setStockItems([]);
+    setComments([]);
+    setLoadErrors({});
+    setDismissedIds([]);
+
+    if (canAccessStock) {
+      request("/api/clothing/items")
+        .then((result) => {
+          if (active) setStockItems(result);
+        })
+        .catch((cause) => {
+          if (active) setLoadErrors((current) => ({ ...current, stock: cause.message }));
+        });
+    }
+
+    if (canReviewRequests) {
+      request("/api/clothing/comments")
+        .then((result) => {
+          if (active) setComments(result);
+        })
+        .catch((cause) => {
+          if (active) setLoadErrors((current) => ({ ...current, comments: cause.message }));
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [session.legajo, canAccessStock, canReviewRequests]);
+
+  const expiringItems = canAccessStock
+    ? findUpcomingItems(stockItems, "fecha_vencimiento", "sin_vencimiento", 7)
+    : [];
+  const warrantyItems = canAccessStock
+    ? findUpcomingItems(stockItems, "fecha_garantia", "sin_garantia", 14)
+    : [];
+  const dismissed = new Set(dismissedIds);
+  const visibleExpiringItems = expiringItems.filter(
+    (item) => !dismissed.has(`expiry:${item.ropa_id}:${item.fecha_vencimiento}`),
+  );
+  const visibleWarrantyItems = warrantyItems.filter(
+    (item) => !dismissed.has(`warranty:${item.ropa_id}:${item.fecha_garantia}`),
+  );
+  const visibleComments = canReviewRequests
+    ? comments
+      .filter((comment) => (
+        !comment.confirmado
+        && !dismissed.has(`comment:${comment.legajo}:${comment.com_id}`)
+      ))
+      .sort((left, right) => right.fecha.localeCompare(left.fecha))
+    : [];
+  const alerts = [];
+
+  if (visibleExpiringItems.length) {
+    alerts.push({
+      id: "expiry",
+      title: "Vencimientos en los próximos 7 días",
+      summary: `${visibleExpiringItems.length} prenda${visibleExpiringItems.length === 1 ? "" : "s"} próxima${visibleExpiringItems.length === 1 ? "" : "s"} a vencer`,
+      items: visibleExpiringItems.slice(0, 4).map((item) => ({
+        id: item.ropa_id,
+        label: item.serial,
+        detail: formatAlertDate(item.fecha_vencimiento),
+      })),
+      remaining: visibleExpiringItems.length - 4,
+      dismissIds: visibleExpiringItems.map(
+        (item) => `expiry:${item.ropa_id}:${item.fecha_vencimiento}`,
+      ),
+      kind: "expiry",
+    });
+  }
+
+  if (visibleWarrantyItems.length) {
+    alerts.push({
+      id: "warranty",
+      title: "Garantías por vencer en los próximos 14 días",
+      summary: `${visibleWarrantyItems.length} prenda${visibleWarrantyItems.length === 1 ? "" : "s"} próxima${visibleWarrantyItems.length === 1 ? "" : "s"} a terminar su garantía`,
+      items: visibleWarrantyItems.slice(0, 4).map((item) => ({
+        id: item.ropa_id,
+        label: item.serial,
+        detail: formatAlertDate(item.fecha_garantia),
+      })),
+      remaining: visibleWarrantyItems.length - 4,
+      dismissIds: visibleWarrantyItems.map(
+        (item) => `warranty:${item.ropa_id}:${item.fecha_garantia}`,
+      ),
+      kind: "warranty",
+    });
+  }
+
+  if (visibleComments.length) {
+    alerts.push({
+      id: "comments",
+      title: "Comentarios de usuarios sobre prendas",
+      summary: `${visibleComments.length} comentario${visibleComments.length === 1 ? "" : "s"} de usuarios`,
+      items: visibleComments.slice(0, 4).map((comment) => ({
+        id: `${comment.legajo}:${comment.com_id}`,
+        label: `${comment.serial} · ${comment.autor}`,
+        detail: comment.comentario,
+      })),
+      remaining: visibleComments.length - 4,
+      dismissIds: visibleComments.map(
+        (comment) => `comment:${comment.legajo}:${comment.com_id}`,
+      ),
+      kind: "comments",
+    });
+  }
+
+  const visibleErrors = Object.entries(loadErrors)
+    .filter(([key]) => !dismissedIds.includes(`error:${key}`));
+
+  if (!alerts.length && !visibleErrors.length) return null;
+
+  function dismiss(ids) {
+    setDismissedIds((current) => [...new Set([...current, ...ids])]);
+  }
+
+  return (
+    <aside className="alert-toast-stack" aria-label="Alertas del sistema" aria-live="polite">
+      {visibleErrors.map(([key, message]) => (
+        <article className="alert-toast alert-toast-error" role="status" key={`error:${key}`}>
+          <button className="alert-toast-close" type="button" aria-label="Cerrar alerta" onClick={() => dismiss([`error:${key}`])}>×</button>
+          <strong>No se pudieron cargar las alertas</strong>
+          <p>{message}</p>
+        </article>
+      ))}
+      {alerts.map((alert) => (
+        <article className={`alert-toast alert-toast-${alert.kind}`} role="status" key={alert.id}>
+          <button className="alert-toast-close" type="button" aria-label={`Cerrar alerta: ${alert.title}`} onClick={() => dismiss(alert.dismissIds)}>×</button>
+          <strong>{alert.title}</strong>
+          <p>{alert.summary}</p>
+          <ul>
+            {alert.items.map((item) => (
+              <li key={item.id}><span>{item.label}</span><small>{item.detail}</small></li>
+            ))}
+          </ul>
+          {alert.remaining > 0 && <small className="alert-toast-more">Y {alert.remaining} más.</small>}
+        </article>
+      ))}
+    </aside>
+  );
+}
+
 function wasRecentlyLoaded(item) {
   if (!item.fecha_carga) return false;
   const timestamp = Date.parse(`${item.fecha_carga.replace(" ", "T")}Z`);
@@ -2310,6 +2490,11 @@ export default function App() {
         </nav>
         <div className="sidebar-user"><div className="permission-avatar">{session.nombres.charAt(0)}{session.apellidos.charAt(0)}</div><div><strong>{session.nombres} {session.apellidos}</strong><small>{session.legajo}</small></div><button type="button" onClick={logout} title="Cerrar sesión">Salir</button></div>
       </aside>
+      <AlertToasts
+        session={session}
+        canAccessStock={canAccessStock}
+        canReviewRequests={canReviewRequests}
+      />
       <main className="workspace">
         <header className="workspace-header">
           <button className="mobile-menu" type="button" onClick={() => setMobileMenu((current) => !current)} aria-label={mobileMenu ? "Cerrar menú" : "Abrir menú"} aria-expanded={mobileMenu} aria-controls="primary-navigation">☰</button>

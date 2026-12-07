@@ -120,6 +120,10 @@ garantía y vencimiento. El stock muestra si cada etiqueta ya fue impresa y
 marca las prendas como nuevas durante los primeros 7 días desde la carga. Las
 filas existentes antes de agregar `fecha_carga` no se marcan como nuevas
 porque no hay una fecha de carga histórica disponible.
+El sistema muestra avisos emergentes de prendas próximas a vencer (7 días) y
+garantías próximas a finalizar (14 días) a quienes tienen acceso al stock.
+Quienes pueden revisar solicitudes también reciben avisos de comentarios en
+prendas. Los avisos se pueden cerrar durante la sesión.
 Las listas de registros cuentan con paginación y permiten mostrar 10, 25 o 50
 elementos por página.
 El apartado independiente **Asignación de prendas** del menú lateral tiene las

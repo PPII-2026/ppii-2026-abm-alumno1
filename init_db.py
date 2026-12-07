@@ -39,6 +39,7 @@ DEFAULT_PERMISSIONS = (
 DEFAULT_CLOTHING_STATES = (
     "Disponible",
     "En uso",
+    "En garantía",
     "En reparación",
     "Dañado",
 )
@@ -63,6 +64,23 @@ def _ensure_inventory_columns(connection: sqlite3.Connection) -> None:
         )
     if "fecha_impresion" not in columns:
         connection.execute("ALTER TABLE ropa_stock ADD COLUMN fecha_impresion TEXT")
+    if "sin_garantia" not in columns:
+        connection.execute(
+            "ALTER TABLE ropa_stock ADD COLUMN sin_garantia INTEGER NOT NULL "
+            "DEFAULT 0 CHECK (sin_garantia IN (0, 1))"
+        )
+    if "sin_vencimiento" not in columns:
+        connection.execute(
+            "ALTER TABLE ropa_stock ADD COLUMN sin_vencimiento INTEGER NOT NULL "
+            "DEFAULT 0 CHECK (sin_vencimiento IN (0, 1))"
+        )
+    if "talla" not in columns:
+        connection.execute("ALTER TABLE ropa_stock ADD COLUMN talla TEXT")
+    if "sin_talla" not in columns:
+        connection.execute(
+            "ALTER TABLE ropa_stock ADD COLUMN sin_talla INTEGER NOT NULL "
+            "DEFAULT 0 CHECK (sin_talla IN (0, 1))"
+        )
 
 
 def _ensure_provider_columns(connection: sqlite3.Connection) -> None:

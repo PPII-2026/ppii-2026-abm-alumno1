@@ -11,12 +11,149 @@ const emptyForm = {
 
 const RECENTLY_LOADED_DAYS = 7;
 const MAX_PROVIDER_FILE_BYTES = 50 * 1024 * 1024;
+const PAGE_SIZE_OPTIONS = [10, 25, 50];
+
+function usePagination(records, resetKey = "") {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
+  const pageCount = Math.max(1, Math.ceil(records.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+
+  useEffect(() => {
+    setPage(1);
+  }, [resetKey]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, pageCount));
+  }, [pageCount]);
+
+  function changePageSize(event) {
+    setPageSize(Number(event.target.value));
+    setPage(1);
+  }
+
+  return {
+    pageItems: records.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    controls: {
+      page: currentPage,
+      pageCount,
+      pageSize,
+      total: records.length,
+      setPage,
+      changePageSize,
+    },
+  };
+}
+
+function PaginationControls({ pagination }) {
+  const { page, pageCount, pageSize, total, setPage, changePageSize } = pagination;
+  if (total <= PAGE_SIZE_OPTIONS[0]) return null;
+  const firstItem = (page - 1) * pageSize + 1;
+  const lastItem = Math.min(page * pageSize, total);
+
+  return (
+    <nav className="pagination-controls" aria-label="Paginación de resultados">
+      <span className="pagination-summary">Mostrando {firstItem}–{lastItem} de {total}</span>
+      <label className="pagination-size">
+        Por página
+        <select value={pageSize} onChange={changePageSize}>
+          {PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
+        </select>
+      </label>
+      <div className="pagination-navigation">
+        <button className="button button-quiet" type="button" onClick={() => setPage(page - 1)} disabled={page === 1}>Anterior</button>
+        <span aria-live="polite">Página {page} de {pageCount}</span>
+        <button className="button button-quiet" type="button" onClick={() => setPage(page + 1)} disabled={page === pageCount}>Siguiente</button>
+      </div>
+    </nav>
+  );
+}
+
+function CatalogVersionHistory({ group, onViewCatalog }) {
+  const pagination = usePagination(group.versiones);
+
+  return (
+    <details className="catalog-versions">
+      <summary>Historial de versiones ({group.versiones.length})</summary>
+      <div className="catalog-version-list">
+        {pagination.pageItems.map((catalog) => (
+          <div className="catalog-version" key={catalog.catalogo_id}>
+            <span><strong>Versión {catalog.version}</strong>{catalog.vigente && <small className="catalog-current">Vigente</small>}<small>{catalog.nombre_archivo} · {catalog.fecha_carga} · {catalog.actor_nombre}</small></span>
+            <button className="text-button" type="button" onClick={() => onViewCatalog(catalog)}>Visualizar</button>
+          </div>
+        ))}
+      </div>
+      <PaginationControls pagination={pagination.controls} />
+    </details>
+  );
+}
+
+function ClothingCommentsList({ comments }) {
+  const pagination = usePagination(comments);
+
+  return (
+    <>
+      {pagination.pageItems.map((comment) => (
+        <article className="clothing-comment" key={`${comment.legajo}-${comment.com_id}`}>
+          <p>{comment.comentario}</p>
+          <small>{comment.fecha}</small>
+          <span className={`request-state ${comment.estado_solicitado ? (comment.confirmado ? "request-approved" : "request-pending") : ""}`}>
+            {comment.estado_solicitado
+              ? comment.confirmado
+                ? `Cambio aprobado: ${comment.estado_solicitado}`
+                : `Pendiente: ${comment.estado_solicitado}`
+              : "Comentario"}
+          </span>
+        </article>
+      ))}
+      <PaginationControls pagination={pagination.controls} />
+    </>
+  );
+}
 
 function wasRecentlyLoaded(item) {
   if (!item.fecha_carga) return false;
   const timestamp = Date.parse(`${item.fecha_carga.replace(" ", "T")}Z`);
   const age = Date.now() - timestamp;
   return Number.isFinite(timestamp) && age >= 0 && age <= RECENTLY_LOADED_DAYS * 24 * 60 * 60 * 1000;
+}
+
+function sortRecords(records, sort) {
+  return [...records].sort((a, b) => {
+    const left = a[sort.key];
+    const right = b[sort.key];
+    if (left == null || left === "") return right == null || right === "" ? 0 : 1;
+    if (right == null || right === "") return -1;
+    const comparison = typeof left === "number" && typeof right === "number"
+      ? left - right
+      : String(left).localeCompare(String(right), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+    return comparison * sort.direction;
+  });
+}
+
+function SortableHeader({ label, sortKey, sort, onSort }) {
+  const active = sort.key === sortKey;
+  return (
+    <th aria-sort={active ? (sort.direction === 1 ? "ascending" : "descending") : "none"}>
+      <button className="inventory-sort-button" type="button" onClick={() => onSort(sortKey)}>
+        {label}
+        <span aria-hidden="true">{active ? (sort.direction === 1 ? " ▲" : " ▼") : " ↕"}</span>
+      </button>
+    </th>
+  );
+}
+
+function formatLoadedAt(value) {
+  if (!value) return "—";
+  const parsed = new Date(`${value.replace(" ", "T")}Z`);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat("es-AR", {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(parsed);
 }
 
 async function request(path, options) {
@@ -152,6 +289,10 @@ function UsersSection() {
     return matchesStatus && matchesReserve && matchesRank;
   });
   const hasFilters = Boolean(query || statusFilter || reserveFilter || rankFilter);
+  const userPagination = usePagination(
+    filteredUsers,
+    `${query}|${statusFilter}|${reserveFilter}|${rankFilter}`,
+  );
 
   useEffect(() => {
     let active = true;
@@ -351,7 +492,7 @@ function UsersSection() {
           <table>
             <thead><tr><th>Legajo</th><th>Nombre completo</th><th>Rango</th><th>Estado</th><th><span className="sr-only">Acciones</span></th></tr></thead>
             <tbody>
-              {filteredUsers.map((user) => (
+              {userPagination.pageItems.map((user) => (
                 <tr key={user.legajo} className={user.inactivo ? "row-inactive" : ""}>
                   <td className="legajo-cell">{user.legajo}</td>
                   <td><span className="person-name">{user.nombres} {user.apellidos}</span>{user.reserva && <span className="reserve-label">En reserva</span>}</td>
@@ -365,6 +506,7 @@ function UsersSection() {
             </tbody>
           </table>
         </div>
+        <PaginationControls pagination={userPagination.controls} />
       </section>
     </div>
   );
@@ -374,6 +516,7 @@ function UserHistorySection() {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const historyPagination = usePagination(history);
 
   useEffect(() => {
     let active = true;
@@ -416,7 +559,7 @@ function UserHistorySection() {
         <table className="history-table">
           <thead><tr><th>Fecha</th><th>Tipo</th><th>Movimiento</th><th>Usuario afectado</th><th>Realizado por</th><th>Detalle</th></tr></thead>
           <tbody>
-            {history.map((entry) => (
+            {historyPagination.pageItems.map((entry) => (
               <tr key={entry.historial_id}>
                 <td>{entry.fecha}</td>
                 <td>{entry.tipo === "permisos" ? "Permisos" : "Usuario"}</td>
@@ -434,6 +577,7 @@ function UserHistorySection() {
           </tbody>
         </table>
       </div>
+      <PaginationControls pagination={historyPagination.controls} />
     </section>
   );
 }
@@ -447,6 +591,8 @@ function PermissionsSection() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const userPagination = usePagination(users);
+  const permissionPagination = usePagination(permissions, selectedLegajo);
 
   async function load() {
     setLoading(true);
@@ -513,7 +659,7 @@ function PermissionsSection() {
         <div className="section-heading"><div><p className="eyebrow">Asignaciones</p><h2>Usuarios</h2></div></div>
         {loading ? <p className="muted-state">Cargando usuarios…</p> : (
           <div className="permission-user-list">
-            {users.map((user) => (
+            {userPagination.pageItems.map((user) => (
               <button className={`permission-user ${selectedLegajo === user.legajo ? "selected" : ""}`} type="button" key={user.legajo} onClick={() => selectUser(user)}>
                 <span className="permission-avatar">{user.nombres.charAt(0)}{user.apellidos.charAt(0)}</span>
                 <span><strong>{user.nombres} {user.apellidos}</strong><small>{user.legajo} · {user.rango}</small></span>
@@ -522,6 +668,7 @@ function PermissionsSection() {
             ))}
           </div>
         )}
+        {!loading && <PaginationControls pagination={userPagination.controls} />}
       </section>
       <section className="panel permission-editor">
         <div className="section-heading"><div><p className="eyebrow">Permisos predefinidos</p><h2>{selectedUser ? `${selectedUser.nombres} ${selectedUser.apellidos}` : "Seleccione un usuario"}</h2></div></div>
@@ -529,13 +676,14 @@ function PermissionsSection() {
           <>
             <p className="permission-help">Marque los permisos que estarán disponibles para este usuario.</p>
             <div className="permission-cards">
-              {permissions.map((permission) => (
+              {permissionPagination.pageItems.map((permission) => (
                 <label className="permission-card" key={permission.perm_id}>
                   <input type="checkbox" checked={selectedIds.includes(permission.perm_id)} onChange={() => togglePermission(permission.perm_id)} />
                   <span><strong>{permission.nombre}</strong><small>{permission.descripcion || "Sin descripción."}</small></span>
                 </label>
               ))}
             </div>
+            <PaginationControls pagination={permissionPagination.controls} />
             <button className="button button-primary" type="button" onClick={savePermissions} disabled={saving}>{saving ? "Guardando…" : "Guardar permisos"}</button>
           </>
         ) : <p className="muted-state">No hay usuarios disponibles.</p>}
@@ -628,6 +776,8 @@ function ProvidersSection() {
     else groups.push({ nombre: catalog.nombre, versiones: [catalog] });
     return groups;
   }, []);
+  const providerPagination = usePagination(providers);
+  const catalogGroupPagination = usePagination(catalogGroups, selectedProviderId);
 
   function beginCreateProvider() {
     setEditingProviderId(null);
@@ -766,7 +916,7 @@ function ProvidersSection() {
           <table>
             <thead><tr><th>Proveedor</th><th>Teléfono</th><th>Estado</th><th>Catálogos</th><th><span className="sr-only">Acciones</span></th></tr></thead>
             <tbody>
-              {providers.map((provider) => (
+              {providerPagination.pageItems.map((provider) => (
                 <tr key={provider.proveedor_id} className={provider.inactivo ? "row-inactive" : ""}>
                   <td className="person-name">{provider.nombre}</td>
                   <td>{provider.telefono || "—"}</td>
@@ -780,6 +930,7 @@ function ProvidersSection() {
             </tbody>
           </table>
         </div>
+        <PaginationControls pagination={providerPagination.controls} />
       </section>
 
       {selectedProvider && (
@@ -798,7 +949,7 @@ function ProvidersSection() {
 
           {catalogLoading ? <p className="muted-state">Cargando catálogos…</p> : (
             <div className="catalog-groups">
-              {catalogGroups.map((group) => (
+              {catalogGroupPagination.pageItems.map((group) => (
                 <article className="catalog-group" key={group.nombre}>
                   <div className="catalog-group-heading">
                     <div><h3>{group.nombre}</h3><span className="catalog-current">Versión vigente: {group.versiones[0].version}</span></div>
@@ -809,23 +960,14 @@ function ProvidersSection() {
                   </div>
                   <p className="catalog-meta">{group.versiones[0].nombre_archivo} · {Math.ceil(group.versiones[0].tamano_bytes / 1024)} KB · {group.versiones[0].fecha_carga} · Cargado por {group.versiones[0].actor_nombre}</p>
                   {group.versiones.length > 1 && (
-                    <details className="catalog-versions">
-                      <summary>Historial de versiones ({group.versiones.length})</summary>
-                      <div className="catalog-version-list">
-                        {group.versiones.map((catalog) => (
-                          <div className="catalog-version" key={catalog.catalogo_id}>
-                            <span><strong>Versión {catalog.version}</strong>{catalog.vigente && <small className="catalog-current">Vigente</small>}<small>{catalog.nombre_archivo} · {catalog.fecha_carga} · {catalog.actor_nombre}</small></span>
-                            <button className="text-button" type="button" onClick={() => viewCatalog(catalog)}>Visualizar</button>
-                          </div>
-                        ))}
-                      </div>
-                    </details>
+                    <CatalogVersionHistory group={group} onViewCatalog={viewCatalog} />
                   )}
                 </article>
               ))}
               {!catalogs.length && <p className="empty-state">Todavía no hay catálogos cargados para este proveedor.</p>}
             </div>
           )}
+          {!catalogLoading && <PaginationControls pagination={catalogGroupPagination.controls} />}
 
           {viewingCatalog && (
             <div className="catalog-viewer-backdrop" role="presentation">
@@ -903,6 +1045,8 @@ function MyClothingSection({ canReviewRequests }) {
   const pendingRequestCount = reviewComments.filter(
     (comment) => comment.estado_solicitado && !comment.confirmado,
   ).length;
+  const myItemsPagination = usePagination(items, tab);
+  const reviewPagination = usePagination(reviewComments, tab);
 
   function updateDraft(ropaId, field, value) {
     setDrafts((current) => ({
@@ -999,7 +1143,7 @@ function MyClothingSection({ canReviewRequests }) {
         {(!canReviewRequests || tab === "mine") && (
           <div className="my-clothing-list">
             <p className="permission-help">Solo se muestran las prendas que tiene asignadas actualmente. Puede dejar un comentario y, si corresponde, pedir un cambio de estado para revisión del administrador.</p>
-            {items.map((item) => {
+            {myItemsPagination.pageItems.map((item) => {
               const itemComments = comments.filter((comment) => comment.ropa_id === item.ropa_id);
               const draft = drafts[item.ropa_id] || { comentario: "", estado_id: "" };
               return (
@@ -1009,25 +1153,14 @@ function MyClothingSection({ canReviewRequests }) {
                     <span className="clothing-state-pill">{item.estado}</span>
                   </div>
                   <div className="my-clothing-dates">
-                    <span>Garantía: {item.fecha_garantia || "—"}</span>
-                    <span>Vencimiento: {item.fecha_vencimiento || "—"}</span>
+                    <span>Talla: {item.sin_talla ? "Sin talla" : item.talla || "—"}</span>
+                    <span>Garantía: {item.sin_garantia ? "Sin garantía" : item.fecha_garantia || "—"}</span>
+                    <span>Vencimiento: {item.sin_vencimiento ? "Sin vencimiento" : item.fecha_vencimiento || "—"}</span>
                   </div>
                   <details className="my-clothing-details">
                     <summary>Comentarios y solicitudes ({itemComments.length})</summary>
                     <div className="my-clothing-comments">
-                      {itemComments.map((comment) => (
-                        <article className="clothing-comment" key={`${comment.legajo}-${comment.com_id}`}>
-                          <p>{comment.comentario}</p>
-                          <small>{comment.fecha}</small>
-                          <span className={`request-state ${comment.estado_solicitado ? (comment.confirmado ? "request-approved" : "request-pending") : ""}`}>
-                            {comment.estado_solicitado
-                              ? comment.confirmado
-                                ? `Cambio aprobado: ${comment.estado_solicitado}`
-                                : `Pendiente: ${comment.estado_solicitado}`
-                              : "Comentario"}
-                          </span>
-                        </article>
-                      ))}
+                      <ClothingCommentsList comments={itemComments} />
                       {!itemComments.length && <p className="muted-state">Todavía no hay comentarios para esta prenda.</p>}
                       <form className="clothing-comment-form" onSubmit={(event) => saveComment(event, item)}>
                         <label>
@@ -1056,6 +1189,7 @@ function MyClothingSection({ canReviewRequests }) {
                 </article>
               );
             })}
+            <PaginationControls pagination={myItemsPagination.controls} />
             {!loading && !items.length && <p className="empty-state">No tiene prendas asignadas actualmente.</p>}
             {loading && <p className="empty-state">Cargando sus prendas…</p>}
           </div>
@@ -1064,7 +1198,7 @@ function MyClothingSection({ canReviewRequests }) {
         {canReviewRequests && tab === "review" && (
           <div className="my-clothing-list">
             <p className="permission-help">Revise los comentarios y solicitudes del personal. Confirmar una solicitud aplica el estado pedido a la prenda.</p>
-            {reviewComments.map((comment) => {
+            {reviewPagination.pageItems.map((comment) => {
               const hasRequest = Boolean(comment.estado_solicitado);
               const isPending = hasRequest && !comment.confirmado;
               const confirmationKey = `${comment.legajo}:${comment.com_id}`;
@@ -1092,6 +1226,7 @@ function MyClothingSection({ canReviewRequests }) {
                 </article>
               );
             })}
+            <PaginationControls pagination={reviewPagination.controls} />
             {!loading && !reviewComments.length && <p className="empty-state">No hay comentarios ni solicitudes.</p>}
             {loading && <p className="empty-state">Cargando comentarios y solicitudes…</p>}
           </div>
@@ -1109,6 +1244,8 @@ function ClothingAssignmentsSection() {
   const [assignmentLegajo, setAssignmentLegajo] = useState("");
   const [assignmentIds, setAssignmentIds] = useState([]);
   const [returnIds, setReturnIds] = useState([]);
+  const [assignmentSort, setAssignmentSort] = useState({ key: "serial", direction: 1 });
+  const [returnSort, setReturnSort] = useState({ key: "serial", direction: 1 });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1146,10 +1283,34 @@ function ClothingAssignmentsSection() {
   const assignedItems = items.filter((item) => (
     !item.inactivo && Boolean(item.asignado_legajo) && matchesAssignmentSearch(item)
   ));
-  const allAssignableSelected = assignableItems.length > 0
-    && assignableItems.every((item) => assignmentIds.includes(item.ropa_id));
-  const allAssignedSelected = assignedItems.length > 0
-    && assignedItems.every((item) => returnIds.includes(item.ropa_id));
+  const sortedAssignableItems = sortRecords(assignableItems, assignmentSort);
+  const sortedAssignedItems = sortRecords(assignedItems, returnSort);
+  const assignablePagination = usePagination(
+    sortedAssignableItems,
+    `${assignmentSearch}|${assignmentSort.key}|${assignmentSort.direction}`,
+  );
+  const assignedPagination = usePagination(
+    sortedAssignedItems,
+    `${assignmentSearch}|${returnSort.key}|${returnSort.direction}`,
+  );
+  const allAssignableSelected = assignablePagination.pageItems.length > 0
+    && assignablePagination.pageItems.every((item) => assignmentIds.includes(item.ropa_id));
+  const allAssignedSelected = assignedPagination.pageItems.length > 0
+    && assignedPagination.pageItems.every((item) => returnIds.includes(item.ropa_id));
+
+  function sortAssignmentBy(key) {
+    setAssignmentSort((current) => ({
+      key,
+      direction: current.key === key ? -current.direction : 1,
+    }));
+  }
+
+  function sortReturnBy(key) {
+    setReturnSort((current) => ({
+      key,
+      direction: current.key === key ? -current.direction : 1,
+    }));
+  }
 
   async function assignSelectedItems() {
     if (!assignmentLegajo || !assignmentIds.length) return;
@@ -1202,7 +1363,7 @@ function ClothingAssignmentsSection() {
   }
 
   function toggleVisibleAssignmentItems(checked) {
-    const visibleIds = new Set(assignableItems.map((item) => item.ropa_id));
+    const visibleIds = new Set(assignablePagination.pageItems.map((item) => item.ropa_id));
     setAssignmentIds((current) => checked
       ? [...new Set([...current, ...visibleIds])]
       : current.filter((id) => !visibleIds.has(id)));
@@ -1215,7 +1376,7 @@ function ClothingAssignmentsSection() {
   }
 
   function toggleVisibleReturnItems(checked) {
-    const visibleIds = new Set(assignedItems.map((item) => item.ropa_id));
+    const visibleIds = new Set(assignedPagination.pageItems.map((item) => item.ropa_id));
     setReturnIds((current) => checked
       ? [...new Set([...current, ...visibleIds])]
       : current.filter((id) => !visibleIds.has(id)));
@@ -1276,21 +1437,26 @@ function ClothingAssignmentsSection() {
             <div className="table-scroll">
               <table className="assignment-table">
                 <thead><tr>
-                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas disponibles visibles" checked={allAssignableSelected} disabled={saving || !assignableItems.length} onChange={(event) => toggleVisibleAssignmentItems(event.target.checked)} /></th>
-                  <th>Serial</th><th>Categoría</th><th>Estado</th>
+                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas disponibles de esta página" checked={allAssignableSelected} disabled={saving || !assignablePagination.pageItems.length} onChange={(event) => toggleVisibleAssignmentItems(event.target.checked)} /></th>
+                  <SortableHeader label="Serial" sortKey="serial" sort={assignmentSort} onSort={sortAssignmentBy} />
+                  <SortableHeader label="Categoría" sortKey="categoria" sort={assignmentSort} onSort={sortAssignmentBy} />
+                  <SortableHeader label="Talla" sortKey="talla" sort={assignmentSort} onSort={sortAssignmentBy} />
+                  <SortableHeader label="Estado" sortKey="estado" sort={assignmentSort} onSort={sortAssignmentBy} />
+                  <SortableHeader label="Cargado al stock" sortKey="fecha_carga" sort={assignmentSort} onSort={sortAssignmentBy} />
                 </tr></thead>
                 <tbody>
-                  {assignableItems.map((item) => (
+                  {assignablePagination.pageItems.map((item) => (
                     <tr key={item.ropa_id}>
                       <td><input type="checkbox" aria-label={`Seleccionar ${item.serial} para asignar`} checked={assignmentIds.includes(item.ropa_id)} disabled={saving} onChange={(event) => toggleAssignmentItem(item.ropa_id, event.target.checked)} /></td>
-                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.estado}</td>
+                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.sin_talla ? "Sin talla" : item.talla || "—"}</td><td>{item.estado}</td><td>{formatLoadedAt(item.fecha_carga)}</td>
                     </tr>
                   ))}
-                  {!loading && !assignableItems.length && <tr><td className="empty-state" colSpan="4">No hay prendas disponibles que coincidan con la búsqueda.</td></tr>}
-                  {loading && <tr><td className="empty-state" colSpan="4">Cargando prendas…</td></tr>}
+                  {!loading && !assignableItems.length && <tr><td className="empty-state" colSpan="6">No hay prendas disponibles que coincidan con la búsqueda.</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan="6">Cargando prendas…</td></tr>}
                 </tbody>
               </table>
             </div>
+            <PaginationControls pagination={assignablePagination.controls} />
           </section>
         )}
 
@@ -1315,21 +1481,27 @@ function ClothingAssignmentsSection() {
             <div className="table-scroll">
               <table className="assignment-table">
                 <thead><tr>
-                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas asignadas visibles" checked={allAssignedSelected} disabled={saving || !assignedItems.length} onChange={(event) => toggleVisibleReturnItems(event.target.checked)} /></th>
-                  <th>Serial</th><th>Categoría</th><th>Usuario</th><th>Legajo</th>
+                  <th><input type="checkbox" aria-label="Seleccionar todas las prendas asignadas de esta página" checked={allAssignedSelected} disabled={saving || !assignedPagination.pageItems.length} onChange={(event) => toggleVisibleReturnItems(event.target.checked)} /></th>
+                  <SortableHeader label="Serial" sortKey="serial" sort={returnSort} onSort={sortReturnBy} />
+                  <SortableHeader label="Categoría" sortKey="categoria" sort={returnSort} onSort={sortReturnBy} />
+                  <SortableHeader label="Talla" sortKey="talla" sort={returnSort} onSort={sortReturnBy} />
+                  <SortableHeader label="Usuario" sortKey="asignado_a" sort={returnSort} onSort={sortReturnBy} />
+                  <SortableHeader label="Legajo" sortKey="asignado_legajo" sort={returnSort} onSort={sortReturnBy} />
+                  <SortableHeader label="Cargado al stock" sortKey="fecha_carga" sort={returnSort} onSort={sortReturnBy} />
                 </tr></thead>
                 <tbody>
-                  {assignedItems.map((item) => (
+                  {assignedPagination.pageItems.map((item) => (
                     <tr key={item.ropa_id}>
                       <td><input type="checkbox" aria-label={`Seleccionar ${item.serial} para devolver`} checked={returnIds.includes(item.ropa_id)} disabled={saving} onChange={(event) => toggleReturnItem(item.ropa_id, event.target.checked)} /></td>
-                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.asignado_a}</td><td>{item.asignado_legajo}</td>
+                      <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.sin_talla ? "Sin talla" : item.talla || "—"}</td><td>{item.asignado_a}</td><td>{item.asignado_legajo}</td><td>{formatLoadedAt(item.fecha_carga)}</td>
                     </tr>
                   ))}
-                  {!loading && !assignedItems.length && <tr><td className="empty-state" colSpan="5">No hay prendas asignadas que coincidan con la búsqueda.</td></tr>}
-                  {loading && <tr><td className="empty-state" colSpan="5">Cargando asignaciones…</td></tr>}
+                  {!loading && !assignedItems.length && <tr><td className="empty-state" colSpan="7">No hay prendas asignadas que coincidan con la búsqueda.</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan="7">Cargando asignaciones…</td></tr>}
                 </tbody>
               </table>
             </div>
+            <PaginationControls pagination={assignedPagination.controls} />
           </section>
         )}
       </section>
@@ -1347,13 +1519,22 @@ function InventorySection({ canManageStock }) {
   const [itemSearch, setItemSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [stateFilter, setStateFilter] = useState("");
+  const [warrantyFrom, setWarrantyFrom] = useState("");
+  const [warrantyTo, setWarrantyTo] = useState("");
+  const [expiryFrom, setExpiryFrom] = useState("");
+  const [expiryTo, setExpiryTo] = useState("");
+  const [sort, setSort] = useState({ key: "serial", direction: 1 });
   const [categoryForm, setCategoryForm] = useState({ nombre: "", iniciales: "" });
   const [form, setForm] = useState({
     ropatipo_id: "",
     proveedor_id: "",
     estado_id: "",
+    talla: "",
+    sin_talla: false,
     fecha_garantia: "",
     fecha_vencimiento: "",
+    sin_garantia: false,
+    sin_vencimiento: false,
     cantidad: 1,
   });
   const [editingId, setEditingId] = useState(null);
@@ -1375,16 +1556,84 @@ function InventorySection({ canManageStock }) {
       || item.ropatipo_id === Number(categoryFilter);
     const matchesState = !stateFilter
       || item.estado_id === Number(stateFilter);
-    return matchesSearch && matchesCategory && matchesState;
+    const matchesWarrantyFrom = !warrantyFrom
+      || Boolean(item.fecha_garantia && item.fecha_garantia >= warrantyFrom);
+    const matchesWarrantyTo = !warrantyTo
+      || Boolean(item.fecha_garantia && item.fecha_garantia <= warrantyTo);
+    const matchesExpiryFrom = !expiryFrom
+      || Boolean(item.fecha_vencimiento && item.fecha_vencimiento >= expiryFrom);
+    const matchesExpiryTo = !expiryTo
+      || Boolean(item.fecha_vencimiento && item.fecha_vencimiento <= expiryTo);
+    return matchesSearch
+      && matchesCategory
+      && matchesState
+      && matchesWarrantyFrom
+      && matchesWarrantyTo
+      && matchesExpiryFrom
+      && matchesExpiryTo;
   });
-  const hasActiveFilters = Boolean(itemSearch || categoryFilter || stateFilter);
+  const sortedItems = [...filteredItems].sort((a, b) => {
+    const left = a[sort.key];
+    const right = b[sort.key];
+    if (left == null || left === "") return right == null || right === "" ? 0 : 1;
+    if (right == null || right === "") return -1;
+    const comparison = typeof left === "number" && typeof right === "number"
+      ? left - right
+      : String(left).localeCompare(String(right), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+    return comparison * sort.direction;
+  });
+  const categoryPagination = usePagination(categories, tab);
+  const itemPagination = usePagination(
+    sortedItems,
+    `${itemSearch}|${categoryFilter}|${stateFilter}|${warrantyFrom}|${warrantyTo}|${expiryFrom}|${expiryTo}|${sort.key}|${sort.direction}`,
+  );
+  const historyPagination = usePagination(history, tab);
+  const hasActiveFilters = Boolean(
+    itemSearch || categoryFilter || stateFilter
+      || warrantyFrom || warrantyTo || expiryFrom || expiryTo,
+  );
   const selectedItems = items.filter(
     (item) => selectedIds.includes(item.ropa_id) && !item.inactivo,
   );
-  const selectableFilteredItems = filteredItems.filter((item) => !item.inactivo);
-  const allFilteredSelected = selectableFilteredItems.length > 0
-    && selectableFilteredItems.every((item) => selectedIds.includes(item.ropa_id));
+  const labelsPagination = usePagination(selectedItems, tab);
+  const selectablePageItems = itemPagination.pageItems.filter((item) => !item.inactivo);
+  const allPageItemsSelected = selectablePageItems.length > 0
+    && selectablePageItems.every((item) => selectedIds.includes(item.ropa_id));
   const editingItem = items.find((item) => item.ropa_id === editingId);
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+
+  function dateStatusClass(value) {
+    if (!value) return "inventory-date";
+    return value < todayIso
+      ? "inventory-date inventory-date-expired"
+      : "inventory-date inventory-date-valid";
+  }
+
+  function sortableHeader(label, key) {
+    const active = sort.key === key;
+    const ariaSort = active
+      ? sort.direction === 1 ? "ascending" : "descending"
+      : "none";
+    return (
+      <th aria-sort={ariaSort} key={key}>
+        <button
+          className="inventory-sort-button"
+          type="button"
+          onClick={() => setSort((current) => ({
+            key,
+            direction: current.key === key ? -current.direction : 1,
+          }))}
+        >
+          {label}
+          <span aria-hidden="true">{active ? (sort.direction === 1 ? " ▲" : " ▼") : " ↕"}</span>
+        </button>
+      </th>
+    );
+  }
 
   async function loadInventory() {
     setLoading(true);
@@ -1424,8 +1673,12 @@ function InventorySection({ canManageStock }) {
       ropatipo_id: categories[0]?.ropatipo_id ?? "",
       proveedor_id: "",
       estado_id: availableState?.estado_id ?? states[0]?.estado_id ?? "",
+      talla: "",
+      sin_talla: false,
       fecha_garantia: "",
       fecha_vencimiento: "",
+      sin_garantia: false,
+      sin_vencimiento: false,
       cantidad: 1,
     });
     setShowItemForm(true);
@@ -1439,8 +1692,12 @@ function InventorySection({ canManageStock }) {
       ropatipo_id: item.ropatipo_id,
       proveedor_id: item.proveedor_id ?? "",
       estado_id: item.estado_id,
+      talla: item.talla || "",
+      sin_talla: item.sin_talla,
       fecha_garantia: item.fecha_garantia || "",
       fecha_vencimiento: item.fecha_vencimiento || "",
+      sin_garantia: item.sin_garantia,
+      sin_vencimiento: item.sin_vencimiento,
       cantidad: 1,
     });
     setShowItemForm(true);
@@ -1481,8 +1738,12 @@ function InventorySection({ canManageStock }) {
     const payload = {
       estado_id: Number(form.estado_id),
       proveedor_id: form.proveedor_id ? Number(form.proveedor_id) : null,
-      fecha_garantia: form.fecha_garantia,
-      fecha_vencimiento: form.fecha_vencimiento,
+      talla: form.sin_talla ? "" : form.talla,
+      sin_talla: form.sin_talla,
+      fecha_garantia: form.sin_garantia ? "" : form.fecha_garantia,
+      fecha_vencimiento: form.sin_vencimiento ? "" : form.fecha_vencimiento,
+      sin_garantia: form.sin_garantia,
+      sin_vencimiento: form.sin_vencimiento,
     };
     if (!editingId) {
       payload.ropatipo_id = Number(form.ropatipo_id);
@@ -1542,7 +1803,7 @@ function InventorySection({ canManageStock }) {
   }
 
   function toggleVisibleItems(checked) {
-    const visibleIds = new Set(selectableFilteredItems.map((item) => item.ropa_id));
+    const visibleIds = new Set(selectablePageItems.map((item) => item.ropa_id));
     setSelectedIds((current) => checked
       ? [...new Set([...current, ...visibleIds])]
       : current.filter((id) => !visibleIds.has(id)));
@@ -1612,7 +1873,7 @@ function InventorySection({ canManageStock }) {
             <p className="permission-help">Las iniciales generan el serial secuencial de cada prenda, por ejemplo CA-1, CA-2.</p>
             {loading ? <p className="muted-state">Cargando categorías…</p> : (
               <div className="category-grid">
-                {categories.map((category) => (
+                {categoryPagination.pageItems.map((category) => (
                   <article className="category-card" key={category.ropatipo_id}>
                     <span className="category-initials">{category.iniciales}</span>
                     <div><strong>{category.nombre}</strong><small>Prefijo de serial: {category.iniciales}</small></div>
@@ -1621,6 +1882,7 @@ function InventorySection({ canManageStock }) {
                 {!categories.length && <p className="muted-state">Todavía no hay categorías.</p>}
               </div>
             )}
+            {!loading && <PaginationControls pagination={categoryPagination.controls} />}
           </div>
         )}
 
@@ -1653,8 +1915,12 @@ function InventorySection({ canManageStock }) {
                   </select>
                   {editingItem?.asignado_legajo && <small className="field-note">Devuelva la prenda al stock para cambiar su estado.</small>}
                 </label>
-                <label>Fin de garantía<input type="date" value={form.fecha_garantia} onChange={(event) => setForm({ ...form, fecha_garantia: event.target.value })} /></label>
-                <label>Vencimiento<input type="date" value={form.fecha_vencimiento} onChange={(event) => setForm({ ...form, fecha_vencimiento: event.target.value })} /></label>
+                <label>Talla<input type="text" value={form.talla} onChange={(event) => setForm({ ...form, talla: event.target.value })} maxLength="30" placeholder="Ej.: M, 42 o 10" disabled={form.sin_talla} /></label>
+                <label className="inventory-option-checkbox"><input type="checkbox" checked={form.sin_talla} onChange={(event) => setForm({ ...form, sin_talla: event.target.checked, talla: event.target.checked ? "" : form.talla })} />Sin talla</label>
+                <label>Fin de garantía<input type="date" value={form.fecha_garantia} onChange={(event) => setForm({ ...form, fecha_garantia: event.target.value })} disabled={form.sin_garantia} /></label>
+                <label className="inventory-option-checkbox"><input type="checkbox" checked={form.sin_garantia} onChange={(event) => setForm({ ...form, sin_garantia: event.target.checked, fecha_garantia: event.target.checked ? "" : form.fecha_garantia })} />Sin garantía</label>
+                <label>Vencimiento<input type="date" value={form.fecha_vencimiento} onChange={(event) => setForm({ ...form, fecha_vencimiento: event.target.value })} disabled={form.sin_vencimiento} /></label>
+                <label className="inventory-option-checkbox"><input type="checkbox" checked={form.sin_vencimiento} onChange={(event) => setForm({ ...form, sin_vencimiento: event.target.checked, fecha_vencimiento: event.target.checked ? "" : form.fecha_vencimiento })} />Sin vencimiento</label>
                 {!editingId && <label>Cantidad a cargar<input type="number" min="1" max="500" step="1" value={form.cantidad} onChange={(event) => setForm({ ...form, cantidad: event.target.value })} required /></label>}
                 <div className="form-actions">
                   <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Guardando…" : editingId ? "Guardar cambios" : "Cargar prendas"}</button>
@@ -1663,7 +1929,7 @@ function InventorySection({ canManageStock }) {
                 </div>
               </form>
             )}
-            {showItemForm && !editingId && <p className="permission-help">El estado y las fechas seleccionadas se aplicarán a todas las prendas del lote. La carga máxima es de 500 por operación.</p>}
+            {showItemForm && !editingId && <p className="permission-help">La talla, el estado y las fechas seleccionadas se aplicarán a todas las prendas del lote. La carga máxima es de 500 por operación.</p>}
             <div className="inventory-filters" aria-label="Buscar y filtrar prendas">
               <label className="inventory-search">
                 <span aria-hidden="true">⌕</span>
@@ -1690,25 +1956,51 @@ function InventorySection({ canManageStock }) {
                 </select>
               </label>
               {hasActiveFilters && (
-                <button className="button button-quiet clear-inventory-filters" type="button" onClick={() => { setItemSearch(""); setCategoryFilter(""); setStateFilter(""); }}>
+                <button className="button button-quiet clear-inventory-filters" type="button" onClick={() => {
+                  setItemSearch("");
+                  setCategoryFilter("");
+                  setStateFilter("");
+                  setWarrantyFrom("");
+                  setWarrantyTo("");
+                  setExpiryFrom("");
+                  setExpiryTo("");
+                }}>
                   Limpiar filtros
                 </button>
               )}
+            </div>
+            <div className="inventory-date-filters" aria-label="Filtrar por garantía y vencimiento">
+              <label>Garantía desde<input type="date" value={warrantyFrom} onChange={(event) => setWarrantyFrom(event.target.value)} /></label>
+              <label>Garantía hasta<input type="date" value={warrantyTo} onChange={(event) => setWarrantyTo(event.target.value)} /></label>
+              <label>Vencimiento desde<input type="date" value={expiryFrom} onChange={(event) => setExpiryFrom(event.target.value)} /></label>
+              <label>Vencimiento hasta<input type="date" value={expiryTo} onChange={(event) => setExpiryTo(event.target.value)} /></label>
             </div>
             <p className="inventory-result-count">Mostrando {filteredItems.length} de {items.length} prendas</p>
             <div className="table-scroll">
               <table>
                 <thead><tr>
-                  {canManageStock && <th><input type="checkbox" aria-label="Seleccionar todas las prendas visibles" checked={allFilteredSelected} onChange={(event) => toggleVisibleItems(event.target.checked)} /></th>}
-                  <th>Serial</th><th>Categoría</th><th>Proveedor</th><th>Estado</th><th>Asignado a</th><th>Garantía</th><th>Vencimiento</th><th>Situación</th><th>Etiquetas</th>
+                  {canManageStock && <th><input type="checkbox" aria-label="Seleccionar todas las prendas de esta página" checked={allPageItemsSelected} disabled={!selectablePageItems.length} onChange={(event) => toggleVisibleItems(event.target.checked)} /></th>}
+                  {sortableHeader("Serial", "serial")}
+                  {sortableHeader("Categoría", "categoria")}
+                  {sortableHeader("Proveedor", "proveedor")}
+                  {sortableHeader("Estado", "estado")}
+                  {sortableHeader("Asignado a", "asignado_a")}
+                  {sortableHeader("Talla", "talla")}
+                  {sortableHeader("Garantía", "fecha_garantia")}
+                  {sortableHeader("Vencimiento", "fecha_vencimiento")}
+                  {sortableHeader("Cargado al stock", "fecha_carga")}
+                  {sortableHeader("Situación", "inactivo")}
+                  {sortableHeader("Etiquetas", "impreso")}
                   {canManageStock && <th><span className="sr-only">Acciones</span></th>}
                 </tr></thead>
                 <tbody>
-                  {filteredItems.map((item) => (
+                  {itemPagination.pageItems.map((item) => (
                     <tr key={item.ropa_id} className={item.inactivo ? "row-inactive" : ""}>
                       {canManageStock && <td><input type="checkbox" aria-label={`Seleccionar etiqueta ${item.serial}`} checked={selectedIds.includes(item.ropa_id)} disabled={item.inactivo} onChange={(event) => toggleItemSelection(item.ropa_id, event.target.checked)} /></td>}
                       <td className="legajo-cell">{item.serial}</td><td>{item.categoria}</td><td>{item.proveedor || "—"}{item.proveedor_inactivo && <small className="table-subtext">Proveedor dado de baja</small>}</td><td>{item.estado}</td><td>{item.asignado_a || "—"}{item.asignado_legajo && <small className="table-subtext">{item.asignado_legajo}</small>}</td>
-                      <td>{item.fecha_garantia || "—"}</td><td>{item.fecha_vencimiento || "—"}</td>
+                      <td>{item.sin_talla ? "Sin talla" : item.talla || "—"}</td>
+                      <td className={dateStatusClass(item.fecha_garantia)}>{item.sin_garantia ? "Sin garantía" : item.fecha_garantia || "—"}</td><td className={dateStatusClass(item.fecha_vencimiento)}>{item.sin_vencimiento ? "Sin vencimiento" : item.fecha_vencimiento || "—"}</td>
+                      <td>{formatLoadedAt(item.fecha_carga)}</td>
                       <td><span className={`status-pill ${item.inactivo ? "status-inactive" : "status-active"}`}><span className="status-dot" />{item.inactivo ? "Baja" : "Activa"}</span></td>
                       <td className="stock-flags">
                         <span className={`stock-flag ${item.impreso ? "stock-flag-printed" : "stock-flag-pending"}`}>{item.impreso ? "Impresa" : "Sin imprimir"}</span>
@@ -1717,11 +2009,12 @@ function InventorySection({ canManageStock }) {
                       {canManageStock && <td className="actions-cell">{!item.inactivo && <><button className="text-button" type="button" onClick={() => beginEditItem(item)}>Modificar</button><button className="text-button text-danger" type="button" onClick={() => deactivateItem(item)}>Dar de baja</button></>}</td>}
                     </tr>
                   ))}
-                  {!loading && !filteredItems.length && <tr><td className="empty-state" colSpan={canManageStock ? 11 : 9}>{items.length && hasActiveFilters ? "No hay prendas que coincidan con la búsqueda y los filtros." : "Todavía no hay prendas cargadas."}</td></tr>}
-                  {loading && <tr><td className="empty-state" colSpan={canManageStock ? 11 : 9}>Cargando stock…</td></tr>}
+                  {!loading && !filteredItems.length && <tr><td className="empty-state" colSpan={canManageStock ? 13 : 11}>{items.length && hasActiveFilters ? "No hay prendas que coincidan con la búsqueda y los filtros." : "Todavía no hay prendas cargadas."}</td></tr>}
+                  {loading && <tr><td className="empty-state" colSpan={canManageStock ? 13 : 11}>Cargando stock…</td></tr>}
                 </tbody>
               </table>
             </div>
+            <PaginationControls pagination={itemPagination.controls} />
           </div>
         )}
 
@@ -1738,15 +2031,29 @@ function InventorySection({ canManageStock }) {
             </div>
             <p className="permission-help">Selecciona prendas con las casillas de la tabla. En el diálogo de impresión puedes elegir una impresora o “Guardar como PDF”. Al terminar, confirma para actualizar su estado.</p>
             {selectedItems.length ? (
-              <div className="print-sheet">
-                {selectedItems.map((item) => (
-                  <article className="print-label" key={item.ropa_id}>
+              <>
+                <div className="print-sheet print-sheet-visible">
+                  {labelsPagination.pageItems.map((item) => (
+                    <article className="print-label" key={item.ropa_id}>
+                      <strong className="print-label-code">{item.serial}</strong>
+                      <span>Talla: {item.sin_talla ? "Sin talla" : item.talla || "—"}</span>
+                      <span>Garantía: {item.sin_garantia ? "Sin garantía" : item.fecha_garantia || "Sin fecha"}</span>
+                      <span>Vencimiento: {item.sin_vencimiento ? "Sin vencimiento" : item.fecha_vencimiento || "Sin fecha"}</span>
+                    </article>
+                  ))}
+                </div>
+                <PaginationControls pagination={labelsPagination.controls} />
+                <div className="print-sheet print-sheet-all" aria-hidden="true">
+                  {selectedItems.map((item) => (
+                    <article className="print-label" key={item.ropa_id}>
                     <strong className="print-label-code">{item.serial}</strong>
-                    <span>Garantía: {item.fecha_garantia || "Sin fecha"}</span>
-                    <span>Vencimiento: {item.fecha_vencimiento || "Sin fecha"}</span>
-                  </article>
-                ))}
-              </div>
+                    <span>Talla: {item.sin_talla ? "Sin talla" : item.talla || "—"}</span>
+                    <span>Garantía: {item.sin_garantia ? "Sin garantía" : item.fecha_garantia || "Sin fecha"}</span>
+                    <span>Vencimiento: {item.sin_vencimiento ? "Sin vencimiento" : item.fecha_vencimiento || "Sin fecha"}</span>
+                    </article>
+                  ))}
+                </div>
+              </>
             ) : <p className="empty-state">No hay etiquetas seleccionadas. Ve a Prendas y marca las que quieras imprimir.</p>}
           </div>
         )}
@@ -1758,7 +2065,7 @@ function InventorySection({ canManageStock }) {
               <table className="history-table">
                 <thead><tr><th>Fecha</th><th>Movimiento</th><th>Prenda</th><th>Realizado por</th><th>Detalle</th></tr></thead>
                 <tbody>
-                  {history.map((entry) => (
+                  {historyPagination.pageItems.map((entry) => (
                     <tr key={entry.historial_id}>
                       <td>{entry.fecha}</td><td><span className={`movement-pill movement-${entry.accion}`}>{entry.accion}</span></td>
                       <td className="legajo-cell">{entry.serial}</td><td>{entry.actor_nombre}<small className="table-subtext">{entry.actor_legajo}</small></td>
@@ -1773,6 +2080,7 @@ function InventorySection({ canManageStock }) {
                 </tbody>
               </table>
             </div>
+            <PaginationControls pagination={historyPagination.controls} />
           </div>
         )}
       </section>

@@ -56,7 +56,8 @@ def _item_row(connection: sqlite3.Connection, ropa_id: int) -> sqlite3.Row:
         """
         SELECT s.ropa_id, s.serial, s.ropatipo_id, t.nombre AS categoria,
                t.iniciales, s.estado_id, e.nombre AS estado, s.inactivo,
-               s.fecha_garantia, s.fecha_vencimiento, s.fecha_inactivo,
+               s.talla, s.sin_talla, s.fecha_garantia, s.fecha_vencimiento,
+               s.sin_garantia, s.sin_vencimiento, s.fecha_inactivo,
                s.fecha_carga, s.impreso, s.fecha_impresion, s.proveedor_id,
                p.nombre AS proveedor, p.telefono AS proveedor_telefono,
                p.inactivo AS proveedor_inactivo,
@@ -90,8 +91,12 @@ def _snapshot(row: sqlite3.Row) -> dict[str, Any]:
         "categoria": row["categoria"],
         "iniciales": row["iniciales"],
         "estado": row["estado"],
+        "talla": row["talla"],
+        "sin_talla": bool(row["sin_talla"]),
         "fecha_garantia": row["fecha_garantia"],
         "fecha_vencimiento": row["fecha_vencimiento"],
+        "sin_garantia": bool(row["sin_garantia"]),
+        "sin_vencimiento": bool(row["sin_vencimiento"]),
         "inactivo": bool(row["inactivo"]),
         "fecha_inactivo": row["fecha_inactivo"],
         "fecha_carga": row["fecha_carga"],
@@ -282,9 +287,10 @@ def list_clothing_states(database_path: Path) -> list[dict[str, Any]]:
             ORDER BY CASE nombre
                 WHEN 'Disponible' THEN 0
                 WHEN 'En uso' THEN 1
-                WHEN 'En reparación' THEN 2
-                WHEN 'Dañado' THEN 3
-                ELSE 4
+                WHEN 'En garantía' THEN 2
+                WHEN 'En reparación' THEN 3
+                WHEN 'Dañado' THEN 4
+                ELSE 5
             END, nombre COLLATE NOCASE
             """
         ).fetchall()
@@ -310,7 +316,8 @@ def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
             """
             SELECT s.ropa_id, s.serial, s.ropatipo_id, t.nombre AS categoria,
                    s.estado_id, e.nombre AS estado, s.inactivo,
-                   s.fecha_garantia, s.fecha_vencimiento, s.fecha_inactivo,
+                   s.talla, s.sin_talla, s.fecha_garantia, s.fecha_vencimiento,
+                   s.sin_garantia, s.sin_vencimiento, s.fecha_inactivo,
                    s.fecha_carga, s.impreso, s.fecha_impresion, s.proveedor_id,
                    p.nombre AS proveedor, p.telefono AS proveedor_telefono,
                    p.inactivo AS proveedor_inactivo,
@@ -337,6 +344,9 @@ def list_clothing_items(database_path: Path) -> list[dict[str, Any]]:
         item = dict(row)
         item["inactivo"] = bool(item["inactivo"])
         item["impreso"] = bool(item["impreso"])
+        item["sin_talla"] = bool(item["sin_talla"])
+        item["sin_garantia"] = bool(item["sin_garantia"])
+        item["sin_vencimiento"] = bool(item["sin_vencimiento"])
         if item["proveedor_inactivo"] is not None:
             item["proveedor_inactivo"] = bool(item["proveedor_inactivo"])
         items.append(item)
@@ -350,8 +360,9 @@ def list_personal_clothing(
         rows = connection.execute(
             """
             SELECT s.ropa_id, s.serial, s.ropatipo_id, t.nombre AS categoria,
-                   s.estado_id, e.nombre AS estado, s.fecha_garantia,
-                   s.fecha_vencimiento, rp.fecha_asignacion
+                   s.estado_id, e.nombre AS estado, s.talla, s.sin_talla,
+                   s.fecha_garantia, s.fecha_vencimiento, s.sin_garantia,
+                   s.sin_vencimiento, rp.fecha_asignacion
             FROM ropa_stock AS s
             JOIN ropa_tipo AS t ON t.ropatipo_id = s.ropatipo_id
             JOIN ropa_estado AS e ON e.estado_id = s.estado_id
@@ -361,7 +372,14 @@ def list_personal_clothing(
             """,
             (legajo,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["sin_talla"] = bool(item["sin_talla"])
+        item["sin_garantia"] = bool(item["sin_garantia"])
+        item["sin_vencimiento"] = bool(item["sin_vencimiento"])
+        items.append(item)
+    return items
 
 
 def list_clothing_request_states(database_path: Path) -> list[dict[str, Any]]:
@@ -739,11 +757,47 @@ def return_clothing_items(
         return updated_items
 
 
-def _item_fields(data: dict[str, Any]) -> tuple[int, Optional[str], Optional[str]]:
+def _optional_flag(data: dict[str, Any], field: str, label: str) -> bool:
+    value = data.get(field, False)
+    if not isinstance(value, bool):
+        raise UserError(f"La opción {label} no es válida.")
+    return value
+
+
+def _item_fields(
+    data: dict[str, Any],
+) -> tuple[int, Optional[str], Optional[str], Optional[str], bool, bool, bool]:
     state_id = _required_id(data, "estado_id", "estado")
     warranty_date = _optional_date(data, "fecha_garantia", "garantía")
     expiry_date = _optional_date(data, "fecha_vencimiento", "vencimiento")
-    return state_id, warranty_date, expiry_date
+    talla = data.get("talla", "")
+    if talla in ("", None):
+        talla = None
+    elif not isinstance(talla, str):
+        raise UserError("La talla no es válida.")
+    else:
+        talla = talla.strip() or None
+        if talla and len(talla) > 30:
+            raise UserError("La talla no puede superar los 30 caracteres.")
+
+    no_warranty = _optional_flag(data, "sin_garantia", "sin garantía")
+    no_expiry = _optional_flag(data, "sin_vencimiento", "sin vencimiento")
+    no_size = _optional_flag(data, "sin_talla", "sin talla")
+    if no_warranty and warranty_date is not None:
+        raise UserError("Una prenda sin garantía no puede tener fecha de garantía.")
+    if no_expiry and expiry_date is not None:
+        raise UserError("Una prenda sin vencimiento no puede tener fecha de vencimiento.")
+    if no_size and talla is not None:
+        raise UserError("Una prenda sin talla no puede tener una talla indicada.")
+    return (
+        state_id,
+        warranty_date,
+        expiry_date,
+        talla,
+        no_warranty,
+        no_expiry,
+        no_size,
+    )
 
 
 def _provider_id(data: dict[str, Any]) -> Optional[int]:
@@ -764,7 +818,15 @@ def create_clothing_items(
     database_path: Path, actor_legajo: str, data: dict[str, Any]
 ) -> list[dict[str, Any]]:
     category_id = _required_id(data, "ropatipo_id", "categoría")
-    state_id, warranty_date, expiry_date = _item_fields(data)
+    (
+        state_id,
+        warranty_date,
+        expiry_date,
+        talla,
+        no_warranty,
+        no_expiry,
+        no_size,
+    ) = _item_fields(data)
     provider_id = _provider_id(data)
     quantity = data.get("cantidad", 1)
     if isinstance(quantity, bool):
@@ -818,16 +880,21 @@ def create_clothing_items(
             cursor = connection.execute(
                 """
                 INSERT INTO ropa_stock
-                    (serial, estado_id, ropatipo_id, fecha_garantia,
-                     fecha_vencimiento, fecha_carga, proveedor_id)
-                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                    (serial, estado_id, ropatipo_id, talla, sin_talla,
+                     fecha_garantia, fecha_vencimiento, sin_garantia,
+                     sin_vencimiento, fecha_carga, proveedor_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
                 """,
                 (
                     serial,
                     state_id,
                     category_id,
+                    talla,
+                    int(no_size),
                     warranty_date,
                     expiry_date,
+                    int(no_warranty),
+                    int(no_expiry),
                     provider_id,
                 ),
             )
@@ -842,7 +909,15 @@ def create_clothing_items(
 def update_clothing_item(
     database_path: Path, ropa_id: int, actor_legajo: str, data: dict[str, Any]
 ) -> dict[str, Any]:
-    state_id, warranty_date, expiry_date = _item_fields(data)
+    (
+        state_id,
+        warranty_date,
+        expiry_date,
+        talla,
+        no_warranty,
+        no_expiry,
+        no_size,
+    ) = _item_fields(data)
     with _connection(database_path) as connection:
         before_row = _item_row(connection, ropa_id)
         if before_row["inactivo"]:
@@ -877,11 +952,22 @@ def update_clothing_item(
         connection.execute(
             """
             UPDATE ropa_stock
-            SET estado_id = ?, fecha_garantia = ?, fecha_vencimiento = ?,
+            SET estado_id = ?, talla = ?, sin_talla = ?, fecha_garantia = ?,
+                fecha_vencimiento = ?, sin_garantia = ?, sin_vencimiento = ?,
                 proveedor_id = ?
             WHERE ropa_id = ?
             """,
-            (state_id, warranty_date, expiry_date, provider_id, ropa_id),
+            (
+                state_id,
+                talla,
+                int(no_size),
+                warranty_date,
+                expiry_date,
+                int(no_warranty),
+                int(no_expiry),
+                provider_id,
+                ropa_id,
+            ),
         )
         after_row = _item_row(connection, ropa_id)
         after = _snapshot(after_row)

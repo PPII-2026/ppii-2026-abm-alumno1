@@ -96,27 +96,35 @@ disponible con **Gestionar proveedores y catálogos**; **Gestionar stock**
 conserva acceso a ella.
 
 La sección **Gestión de stock** permite crear categorías con nombre e iniciales,
-cargar prendas, modificar su estado, proveedor y fechas de garantía/vencimiento,
-darlas de baja y consultar el historial. El proveedor es opcional, puede
-asignarse a todo un lote y queda registrado en los datos e historial de cada
-prenda. Un proveedor dado de baja permanece asociado al stock histórico, pero
-no puede asignarse a nuevas prendas. El serial se asigna secuencialmente por
-categoría (por ejemplo, `CA-1`, `CA-2`) y no se reutiliza al dar de baja una
-prenda. Cada alta, modificación o baja guarda el usuario de sesión que realizó
-el movimiento y los datos anteriores/nuevos. Los estados iniciales son
-Disponible, En uso, En reparación y Dañado.
+cargar prendas, modificar su estado, proveedor, talla y fechas de
+garantía/vencimiento, darlas de baja y consultar el historial. La talla es texto
+libre de hasta 30 caracteres (por ejemplo, `M` o `42`); se puede marcar
+explícitamente **Sin talla**. Las opciones **Sin garantía** y **Sin
+vencimiento** guardan que esas fechas no aplican, diferenciándolo de una fecha
+que todavía no se conoce. El proveedor es opcional, puede asignarse a todo un
+lote y queda registrado en los datos e historial de cada prenda. Un proveedor
+dado de baja permanece asociado al stock histórico, pero no puede asignarse a
+nuevas prendas. El serial se asigna secuencialmente por categoría (por ejemplo,
+`CA-1`, `CA-2`) y no se reutiliza al dar de baja una prenda. Cada alta,
+modificación o baja guarda el usuario de sesión que realizó el movimiento y los
+datos anteriores/nuevos. Los estados iniciales son Disponible, En uso, En
+garantía, En reparación y Dañado.
 La carga de prendas permite crear lotes de hasta 500 unidades con la misma
-categoría, estado y fechas de garantía/vencimiento; cada unidad recibe su
-serial consecutivo. El estado inicial es Disponible.
-La pestaña Etiquetas permite seleccionar prendas activas, imprimir una planilla
+categoría, talla, estado y fechas de garantía/vencimiento; cada unidad recibe
+su serial consecutivo. El estado inicial es Disponible.
+La tabla de stock muestra la fecha y hora de carga al inventario. La pestaña
+Etiquetas permite seleccionar prendas activas, imprimir una planilla
 en papel A4 o guardarla como PDF desde el diálogo del navegador, y confirmar
 la impresión para actualizar su estado. Las etiquetas incluyen serial, fin de
 garantía y vencimiento. El stock muestra si cada etiqueta ya fue impresa y
 marca las prendas como nuevas durante los primeros 7 días desde la carga. Las
 filas existentes antes de agregar `fecha_carga` no se marcan como nuevas
 porque no hay una fecha de carga histórica disponible.
+Las listas de registros cuentan con paginación y permiten mostrar 10, 25 o 50
+elementos por página.
 El apartado independiente **Asignación de prendas** del menú lateral tiene las
-pestañas **Asignar prendas** y **Devolver al stock**. Permite asignar a un
+pestañas **Asignar prendas** y **Devolver al stock**. Sus tablas permiten
+ordenar por sus columnas, incluida la fecha de carga al stock. Permite asignar a un
 usuario activo hasta 500 prendas disponibles en una operación, o devolver
 prendas asignadas, cerrando la asignación y cambiando su estado a Disponible.
 Ambos movimientos quedan en el historial del stock con el administrador que los

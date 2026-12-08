@@ -56,6 +56,55 @@ CREATE TABLE IF NOT EXISTS proveedor_catalogo (
         ON UPDATE CASCADE ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS entrega_planilla (
+    planilla_id INTEGER PRIMARY KEY,
+    legajo TEXT NOT NULL,
+    bombero_nombre TEXT NOT NULL,
+    bombero_rango TEXT NOT NULL,
+    casillero TEXT NOT NULL DEFAULT '',
+    anio INTEGER NOT NULL CHECK (anio BETWEEN 1900 AND 9999),
+    fecha_control TEXT NOT NULL,
+    observaciones TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL,
+    creado_por_nombre TEXT NOT NULL,
+    fecha_creacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (legajo) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    FOREIGN KEY (creado_por) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS entrega_planilla_item (
+    planilla_id INTEGER NOT NULL,
+    ropatipo_id INTEGER NOT NULL,
+    tipo_nombre TEXT NOT NULL,
+    numero_control TEXT NOT NULL DEFAULT '',
+    talla TEXT NOT NULL DEFAULT '',
+    observaciones TEXT NOT NULL DEFAULT '',
+    propio INTEGER NOT NULL DEFAULT 0 CHECK (propio IN (0, 1)),
+    del_cuartel INTEGER NOT NULL DEFAULT 0 CHECK (del_cuartel IN (0, 1)),
+    PRIMARY KEY (planilla_id, ropatipo_id),
+    FOREIGN KEY (planilla_id) REFERENCES entrega_planilla (planilla_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    FOREIGN KEY (ropatipo_id) REFERENCES ropa_tipo (ropatipo_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS entrega_planilla_comprobante (
+    planilla_id INTEGER PRIMARY KEY,
+    nombre_archivo TEXT NOT NULL,
+    stored_filename TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL,
+    tamano_bytes INTEGER NOT NULL CHECK (tamano_bytes > 0),
+    subido_por TEXT NOT NULL,
+    subido_por_nombre TEXT NOT NULL,
+    fecha_carga TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (planilla_id) REFERENCES entrega_planilla (planilla_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    FOREIGN KEY (subido_por) REFERENCES personal (legajo)
+        ON UPDATE CASCADE ON DELETE RESTRICT
+);
+
 CREATE TABLE IF NOT EXISTS ropa_stock (
     ropa_id INTEGER PRIMARY KEY,
     serial TEXT NOT NULL UNIQUE,
@@ -188,6 +237,10 @@ CREATE INDEX IF NOT EXISTS idx_ropa_stock_proveedor_id
     ON ropa_stock (proveedor_id);
 CREATE INDEX IF NOT EXISTS idx_proveedor_catalogo_proveedor_id
     ON proveedor_catalogo (proveedor_id, nombre, version);
+CREATE INDEX IF NOT EXISTS idx_entrega_planilla_legajo
+    ON entrega_planilla (legajo);
+CREATE INDEX IF NOT EXISTS idx_entrega_planilla_fecha_creacion
+    ON entrega_planilla (fecha_creacion);
 CREATE INDEX IF NOT EXISTS idx_ropa_historial_ropa_id
     ON ropa_historial (ropa_id);
 CREATE INDEX IF NOT EXISTS idx_ropa_historial_actor_legajo

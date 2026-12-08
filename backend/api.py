@@ -6,6 +6,14 @@ from pathlib import Path
 from typing import Any, Optional, Union
 from urllib.parse import parse_qs, unquote, urlparse
 
+from backend.delivery_forms import (
+    MAX_PROOF_SIZE_BYTES,
+    create_delivery_form,
+    list_delivery_form_options,
+    list_delivery_forms,
+    read_delivery_form_proof,
+    save_delivery_form_proof,
+)
 from backend.inventory import (
     assign_clothing_items,
     confirm_clothing_comment,
@@ -123,7 +131,10 @@ def make_handler(database_path: Path):
             if length < 1:
                 raise UserError("Seleccione un archivo para cargar.")
             if length > max_bytes:
-                raise UserError("El tamaño máximo por archivo es 50 MB.", 413)
+                max_megabytes = max_bytes // (1024 * 1024)
+                raise UserError(
+                    f"El tamaño máximo por archivo es {max_megabytes} MB.", 413
+                )
             content = self.rfile.read(length)
             if len(content) != length:
                 raise UserError("La carga del archivo quedó incompleta.")
@@ -179,6 +190,12 @@ def make_handler(database_path: Path):
                 raise UserError("El identificador del proveedor no es válido.")
             return int(value)
 
+        @staticmethod
+        def _delivery_form_id(value: str) -> int:
+            if not value.isdecimal() or int(value) < 1:
+                raise UserError("El identificador de la planilla no es válido.")
+            return int(value)
+
         def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._add_cors_headers()
@@ -191,6 +208,41 @@ def make_handler(database_path: Path):
             parsed = urlparse(self.path)
             try:
                 parts = [unquote(part) for part in parsed.path.split("/") if part]
+                if (
+                    len(parts) == 4
+                    and parts[:2] == ["api", "delivery-forms"]
+                    and parts[3] == "proof"
+                ):
+                    self._require_permission("Gestionar planillas de entrega")
+                    metadata, content = read_delivery_form_proof(
+                        database_path, self._delivery_form_id(parts[2])
+                    )
+                    extension = {
+                        "image/jpeg": ".jpg",
+                        "image/png": ".png",
+                        "image/webp": ".webp",
+                    }[metadata["content_type"]]
+                    self.send_response(200)
+                    self.send_header("Content-Type", metadata["content_type"])
+                    self.send_header("Content-Length", str(len(content)))
+                    self.send_header(
+                        "Content-Disposition",
+                        f'inline; filename="comprobante{extension}"',
+                    )
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "private, no-store")
+                    self._add_cors_headers()
+                    self.end_headers()
+                    self.wfile.write(content)
+                    return
+                if parsed.path == "/api/delivery-forms/options":
+                    self._require_permission("Gestionar planillas de entrega")
+                    self._send_json(200, list_delivery_form_options(database_path))
+                    return
+                if parsed.path == "/api/delivery-forms":
+                    self._require_permission("Gestionar planillas de entrega")
+                    self._send_json(200, list_delivery_forms(database_path))
+                    return
                 if (
                     len(parts) == 6
                     and parts[:2] == ["api", "providers"]
@@ -330,6 +382,39 @@ def make_handler(database_path: Path):
             parsed = urlparse(self.path)
             path = parsed.path
             parts = [unquote(part) for part in path.split("/") if part]
+            if (
+                len(parts) == 4
+                and parts[:2] == ["api", "delivery-forms"]
+                and parts[3] == "proof"
+            ):
+                try:
+                    actor = self._require_permission("Gestionar planillas de entrega")
+                    original_filename = parse_qs(parsed.query).get("filename", [""])[0]
+                    content = self._binary_body(MAX_PROOF_SIZE_BYTES)
+                    self._send_json(
+                        201,
+                        save_delivery_form_proof(
+                            database_path,
+                            self._delivery_form_id(parts[2]),
+                            actor["legajo"],
+                            original_filename,
+                            self.headers.get("Content-Type", ""),
+                            content,
+                        ),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
+            if path == "/api/delivery-forms":
+                try:
+                    actor = self._require_permission("Gestionar planillas de entrega")
+                    self._send_json(
+                        201,
+                        create_delivery_form(database_path, actor["legajo"], self._body()),
+                    )
+                except UserError as error:
+                    self._send_json(error.status_code, {"error": str(error)})
+                return
             if (
                 len(parts) == 4
                 and parts[:2] == ["api", "providers"]

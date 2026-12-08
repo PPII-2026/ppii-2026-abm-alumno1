@@ -357,6 +357,60 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
 .provider-form-actions { display: flex; align-items: center; gap: 8px; }
 .catalog-upload-form input[type="file"] { min-height: 41px; padding: 8px; font-size: 11px; }
 .provider-catalog-panel { display: grid; gap: 18px; }
+.delivery-forms-layout { display: grid; min-width: 0; gap: 18px; }
+.delivery-form { display: grid; gap: 18px; }
+.delivery-form-fields { display: grid; grid-template-columns: minmax(230px, 2fr) repeat(3, minmax(130px, 1fr)); gap: 14px; align-items: end; }
+.delivery-form-fields label, .delivery-general-observations, .delivery-proof-upload label { display: grid; min-width: 0; gap: 7px; color: #44505c; font-size: 12px; font-weight: 600; }
+.delivery-items-scroll { border: 1px solid var(--line); border-radius: 8px; }
+.delivery-items-table { min-width: 840px; }
+.delivery-items-table td input:not([type="checkbox"]) { min-width: 110px; }
+.delivery-items-table th:first-child { min-width: 150px; }
+.delivery-items-table input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--red); }
+.delivery-general-observations textarea { width: 100%; min-height: 82px; resize: vertical; border: 1px solid #dfe4e8; border-radius: 7px; outline: none; padding: 10px 11px; color: var(--ink); font: inherit; font-size: 12px; }
+.delivery-general-observations textarea:focus { border-color: #c84945; box-shadow: 0 0 0 3px rgba(200, 73, 69, .1); }
+.delivery-preview-panel { display: grid; gap: 18px; }
+.delivery-preview-toolbar { align-items: flex-start; }
+.delivery-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.delivery-printable { display: grid; gap: 18px; border: 1px solid var(--line); background: #fff; padding: 24px; color: #1d252c; }
+.delivery-document-heading { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 8px 14px; border-bottom: 2px solid #303940; padding-bottom: 13px; text-align: center; }
+.delivery-document-heading > img { grid-row: span 2; width: 90px; height: 90px; object-fit: contain; }
+.delivery-institution h2 { margin: 0 0 6px; font-size: 18px; letter-spacing: 0; text-decoration: underline; }
+.delivery-institution p { margin: 3px 0; font-size: 11px; }
+.delivery-document-title { grid-column: 2; display: flex; justify-content: center; align-items: center; gap: 14px; border: 1px solid #50575c; padding: 5px; font-size: 12px; }
+.delivery-document-title strong { font-size: 14px; }
+.delivery-document-title span { font-size: 11px; }
+.delivery-person-details table { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; }
+.delivery-person-details td { border: 1px solid #50575c; padding: 6px; font-size: 11px; }
+.delivery-person-details strong { font-weight: 700; }
+.delivery-print-table { overflow-x: auto; }
+.delivery-print-table table { width: 100%; min-width: 650px; border-collapse: collapse; table-layout: fixed; }
+.delivery-print-table th, .delivery-print-table td { border: 1px solid #50575c; padding: 8px; color: #202a35; font-size: 11px; }
+.delivery-print-table th:nth-child(1) { width: 22%; }
+.delivery-print-table th:nth-child(2) { width: 12%; }
+.delivery-print-table th:nth-child(3) { width: 10%; }
+.delivery-print-table th:nth-child(4) { width: 32%; }
+.delivery-print-table th:nth-child(5) { width: 10%; }
+.delivery-print-table th:nth-child(6) { width: 14%; }
+.delivery-print-table thead th { background: #f0f2f3; font-weight: 700; text-align: center; }
+.delivery-print-table tbody th, .delivery-print-table tbody td { height: 34px; overflow-wrap: anywhere; }
+.delivery-print-table tbody th, .delivery-print-table tbody td:nth-child(4) { text-align: left; }
+.delivery-print-table tbody td:not(:nth-child(4)) { text-align: center; }
+.delivery-document-observations { min-height: 90px; border: 1px solid #737b80; padding: 10px; font-size: 11px; }
+.delivery-document-observations p { min-height: 45px; margin: 9px 0 0; white-space: pre-wrap; }
+.delivery-signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 20px; }
+.delivery-signature-box, .delivery-signature-fields { min-height: 74px; border: 1px solid #50575c; }
+.delivery-signature-box { display: grid; grid-template-rows: auto 1fr; }
+.delivery-signature-box strong, .delivery-signature-fields strong { border-bottom: 1px solid #50575c; padding: 4px; font-size: 10px; text-align: center; }
+.delivery-signature-fields { display: grid; grid-template-columns: 1fr 1fr; }
+.delivery-signature-fields > div { display: grid; grid-template-rows: auto 1fr; }
+.delivery-signature-fields > div:first-child { border-right: 1px solid #50575c; }
+.delivery-document-footer { display: grid; justify-items: center; gap: 3px; margin-top: 2px; font-size: 9px; text-align: center; }
+.delivery-proof-section { display: grid; gap: 14px; border-top: 1px solid var(--line); padding-top: 16px; }
+.delivery-proof-section h3 { margin: 0; color: var(--ink); font-size: 14px; }
+.delivery-proof-section .muted-state { margin: 6px 0 0; }
+.delivery-proof-upload { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.delivery-proof-upload input[type="file"] { min-height: 41px; padding: 8px; font-size: 11px; }
+.delivery-proof-image { display: block; width: min(100%, 900px); max-height: 700px; justify-self: center; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; background: #f5f6f7; }
 .catalog-groups { display: grid; gap: 12px; }
 .catalog-group { border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 15px; }
 .catalog-group-heading, .catalog-version { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
@@ -467,6 +521,7 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
   .inventory-search, .user-filters .user-search { grid-column: 1 / -1; }
   .provider-form, .catalog-upload-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .provider-form-actions, .catalog-upload-form .button { grid-column: 1 / -1; }
+  .delivery-form-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 520px) {
@@ -494,6 +549,10 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
   table { min-width: 620px; }
   .actions-cell { min-width: 145px; }
   .category-form, .inventory-form, .provider-form, .catalog-upload-form { grid-template-columns: 1fr; }
+  .delivery-form-fields, .delivery-proof-upload { grid-template-columns: 1fr; }
+  .delivery-toolbar-actions { width: 100%; }
+  .delivery-toolbar-actions .button { flex: 1; }
+  .delivery-printable { padding: 14px; }
   .provider-form-actions, .catalog-upload-form .button { grid-column: auto; }
   .inventory-filters, .inventory-date-filters { grid-template-columns: 1fr; }
   .inventory-search { grid-column: auto; }
@@ -529,9 +588,21 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
   margin: 9mm;
 }
 
+@page delivery-form {
+  size: A4;
+  margin: 0;
+}
+
 @media print {
   body { min-width: 0; background: #fff !important; }
   body * { visibility: hidden !important; }
+  body:has(.delivery-printable) *:not(:has(.delivery-printable)):not(.delivery-printable):not(.delivery-printable *) {
+    display: none !important;
+  }
+  body:has(.delivery-printable) #root,
+  body:has(.delivery-printable) #root *:has(.delivery-printable):not(.delivery-printable) {
+    display: contents !important;
+  }
   .print-sheet-visible { display: none !important; }
   .print-sheet-all, .print-sheet-all * { visibility: visible !important; }
   .print-sheet-all {
@@ -555,4 +626,50 @@ footer { padding: 20px 4px 0; color: #9aa3aa; font-size: 10px; text-align: right
   }
   .print-label-code { font-size: 22pt; }
   .print-label span { font-size: 9pt; }
+  .delivery-printable, .delivery-printable * { visibility: visible !important; }
+  .delivery-printable {
+    page: delivery-form;
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    display: grid !important;
+    width: 100% !important;
+    gap: 4mm;
+    border: 0 !important;
+    padding: 9mm !important;
+    font-family: Arial, sans-serif;
+  }
+  .delivery-printable .delivery-print-table { overflow: visible !important; }
+  .delivery-printable .delivery-print-table table { width: 100% !important; min-width: 0 !important; table-layout: fixed; }
+  .delivery-printable .delivery-print-table th,
+  .delivery-printable .delivery-print-table td { overflow-wrap: anywhere; padding: 0.4mm; font-size: 7pt; }
+  .delivery-printable .delivery-document-heading { grid-template-columns: 22mm minmax(0, 1fr); gap: 2mm 3mm; }
+  .delivery-printable .delivery-document-heading > img { width: 22mm; height: 22mm; }
+  .delivery-printable .delivery-institution h2 { margin-bottom: 1mm; font-size: 13pt; }
+  .delivery-printable .delivery-institution p { margin: 1mm 0; font-size: 8pt; }
+  .delivery-printable .delivery-document-title { gap: 4mm; font-size: 8pt; }
+  .delivery-printable .delivery-document-title strong { font-size: 10pt; }
+  .delivery-printable .delivery-document-title span { font-size: 8pt; }
+  .delivery-printable .delivery-document-observations,
+  .delivery-printable .delivery-document-footer { font-size: 7pt; }
+  .delivery-printable .delivery-person-details td { padding: 1.5mm; font-size: 8pt; }
+  .delivery-printable .delivery-control-date { border-bottom: 1.5px solid #303940 !important; }
+  .delivery-printable .delivery-person-details table { min-width: 0 !important; }
+  .delivery-printable .delivery-print-table thead { display: table-header-group; }
+  .delivery-printable .delivery-print-table th,
+  .delivery-printable .delivery-print-table td { border: 0.6pt solid #303940; }
+  .delivery-printable .delivery-print-table tbody th,
+  .delivery-printable .delivery-print-table tbody td { height: 4.2mm; }
+  .delivery-printable .delivery-document-observations { min-height: 20mm; padding: 2mm; font-size: 8pt; }
+  .delivery-printable .delivery-document-observations p { min-height: 12mm; margin-top: 1.5mm; }
+  .delivery-printable .delivery-signatures { gap: 8mm; }
+  .delivery-printable .delivery-signature-box,
+  .delivery-printable .delivery-signature-fields { min-height: 20mm; }
+  .delivery-printable .delivery-signature-box strong,
+  .delivery-printable .delivery-signature-fields strong { padding: 1mm; font-size: 7pt; }
+  .delivery-printable .delivery-print-table tbody tr { break-inside: avoid; }
+  .delivery-printable .delivery-document-observations,
+  .delivery-printable .delivery-signatures,
+  .delivery-printable .delivery-document-footer { break-inside: avoid; }
+  .delivery-preview-toolbar, .delivery-proof-section, .delivery-proof-image { display: none !important; }
 }

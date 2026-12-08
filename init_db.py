@@ -32,6 +32,7 @@ DEFAULT_PERMISSIONS = (
     ("Gestionar proveedores y catálogos", "Administrar proveedores y sus catálogos."),
     ("Gestionar asignaciones y devoluciones", "Asignar prendas al personal y devolverlas al stock."),
     ("Revisar solicitudes de prendas", "Consultar y confirmar solicitudes de cambio de estado."),
+    ("Gestionar planillas de entrega", "Crear, consultar, imprimir y archivar planillas de entrega de equipamiento."),
     ("Ver historial de usuarios y permisos", "Consultar el historial de cambios de usuarios y permisos."),
     ("Consultar stock sin modificarlo", "Consultar prendas, categorías y movimientos de stock sin realizar cambios."),
 )
@@ -42,6 +43,45 @@ DEFAULT_CLOTHING_STATES = (
     "En garantía",
     "En reparación",
     "Dañado",
+)
+
+DEFAULT_CLOTHING_TYPES = (
+    ("TRAJE DE GALA", "TG"),
+    ("GORRA DE GALA", "GG"),
+    ("CORBATA", "CO"),
+    ("PANTALON 1/2 GALA", "PTG"),
+    ("CAMISA 1/2 GALA", "CSG"),
+    ("PAR DE BORCEGUIES", "PDB"),
+    ("ZAPATOS", "ZAP"),
+    ("CAMPERA 1/2 GALA", "CPG"),
+    ("OBEROL DE FAJINA", "ODF"),
+    ("CASCO DE INCENDIO", "CDI"),
+    ("CASCO DE RESCATE", "CDR"),
+    ("CAMPERA AZUL", "CAZ"),
+    ("CINTO DE COMBATE", "CDC"),
+    ("CINTO 1/2 GALA", "CTG"),
+    ("BOTAS DE INCENDIO", "BDI"),
+    ("BOLSA DE LONA", "BDL"),
+    ("MOCHILA", "MOC"),
+    ("ANTIPARRAS", "ANT"),
+    ("GUANTES COMUNES", "GCO"),
+    ("GUANTES DE INCENDIO", "GDI"),
+    ("MONJA", "MON"),
+    ("HANDY", "HAN"),
+    ("CHAQUETON ESTRUCTURAL", "CHE"),
+    ("PANTALON ESTRUCTURAL", "PAE"),
+    ("CARAMAGNOLA", "CRM"),
+    ("CARNET DE BOMBERO", "CDB"),
+    ("CARNET DE IOMA", "CMI"),
+    ("GORRA", "GOR"),
+    ("INSIGNIA DE CHOFER", "IDC"),
+    ("JERARQUIA DE PECHO", "JDP"),
+    ("JERARQUIA DE HOMBROS", "JDH"),
+    ("INSIGNIAS ESPECIALES", "IES"),
+    ("CHOMBA", "CHO"),
+    ("PANTALON DE RIPSTOP", "PDR"),
+    ("TRICOTA", "TRI"),
+    ("REMERA DE GIMNASIA", "RDG"),
 )
 
 
@@ -115,6 +155,10 @@ def initialize_database(database_path: Path) -> None:
         connection.executemany(
             "INSERT OR IGNORE INTO ropa_estado (nombre) VALUES (?)",
             ((state,) for state in DEFAULT_CLOTHING_STATES),
+        )
+        connection.executemany(
+            "INSERT OR IGNORE INTO ropa_tipo (nombre, iniciales) VALUES (?, ?)",
+            DEFAULT_CLOTHING_TYPES,
         )
         if (
             database_path == DEFAULT_DATABASE

@@ -1186,6 +1186,301 @@ function ProvidersSection() {
   );
 }
 
+function DeliveryFormsSection() {
+  const [options, setOptions] = useState({ bomberos: [], tipos_ropa: [] });
+  const [forms, setForms] = useState([]);
+  const [formItems, setFormItems] = useState([]);
+  const [selectedFormId, setSelectedFormId] = useState("");
+  const [personLegajo, setPersonLegajo] = useState("");
+  const [casillero, setCasillero] = useState("");
+  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [controlDate, setControlDate] = useState(toLocalDateString(new Date()));
+  const [observations, setObservations] = useState("");
+  const [proofFile, setProofFile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const formsPagination = usePagination(forms);
+  const selectedForm = forms.find(
+    (form) => String(form.planilla_id) === String(selectedFormId),
+  );
+
+  async function loadData() {
+    setLoading(true);
+    setError("");
+    try {
+      const [loadedOptions, loadedForms] = await Promise.all([
+        request("/api/delivery-forms/options"),
+        request("/api/delivery-forms"),
+      ]);
+      setOptions(loadedOptions);
+      setForms(loadedForms);
+      setFormItems(loadedOptions.tipos_ropa.map((type) => ({
+        ropatipo_id: type.ropatipo_id,
+        numero_control: "",
+        talla: "",
+        observaciones: "",
+        propio: false,
+        del_cuartel: false,
+      })));
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  function updateFormItem(typeId, field, value) {
+    setFormItems((current) => current.map((item) => (
+      item.ropatipo_id === typeId ? { ...item, [field]: value } : item
+    )));
+  }
+
+  async function createForm(event) {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setSuccess("");
+    try {
+      const created = await request("/api/delivery-forms", {
+        method: "POST",
+        body: JSON.stringify({
+          legajo: personLegajo,
+          casillero,
+          anio: year,
+          fecha_control: controlDate,
+          observaciones: observations,
+          items: formItems,
+        }),
+      });
+      setForms((current) => [created, ...current]);
+      setSelectedFormId(String(created.planilla_id));
+      setProofFile(null);
+      setSuccess(`Se creó la planilla #${created.planilla_id}.`);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function uploadProof(event) {
+    event.preventDefault();
+    if (!selectedForm || !proofFile) return;
+    setUploading(true);
+    setError("");
+    setSuccess("");
+    try {
+      const query = new URLSearchParams({ filename: proofFile.name });
+      const updated = await uploadRequest(
+        `/api/delivery-forms/${selectedForm.planilla_id}/proof?${query}`,
+        proofFile,
+      );
+      setForms((current) => current.map((form) => (
+        form.planilla_id === updated.planilla_id ? updated : form
+      )));
+      setProofFile(null);
+      setSuccess("La imagen firmada quedó archivada con esta planilla.");
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  const sortedForms = formsPagination.pageItems;
+
+  return (
+    <div className="delivery-forms-layout">
+      {error && <div className="feedback feedback-error" role="alert">{error}</div>}
+      {success && <div className="feedback feedback-success" role="status">{success}</div>}
+      <section className="panel inventory-panel">
+        <div className="section-heading inventory-heading">
+          <div>
+            <h2>Nueva planilla de entrega</h2>
+            <p className="subtitle">Los renglones se generan con los tipos de ropa registrados en el sistema.</p>
+          </div>
+        </div>
+        {loading ? <p className="muted-state">Cargando bomberos y tipos de ropa…</p> : (
+          <form className="delivery-form" onSubmit={createForm}>
+            <div className="delivery-form-fields">
+              <label>
+                Bombero
+                <select value={personLegajo} onChange={(event) => setPersonLegajo(event.target.value)} required>
+                  <option value="">Seleccione un bombero</option>
+                  {options.bomberos.map((person) => (
+                    <option key={person.legajo} value={person.legajo}>
+                      {person.apellidos}, {person.nombres} · {person.rango} · Legajo {person.legajo}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>Casillero<input value={casillero} maxLength="40" onChange={(event) => setCasillero(event.target.value)} /></label>
+              <label>Año<input type="number" min="1900" max="9999" value={year} onChange={(event) => setYear(event.target.value)} required /></label>
+              <label>Fecha de control<input type="date" value={controlDate} onChange={(event) => setControlDate(event.target.value)} required /></label>
+            </div>
+            <div className="table-scroll delivery-items-scroll">
+              <table className="delivery-items-table">
+                <thead><tr><th>Descripción</th><th>N.º de control</th><th>Talle</th><th>Observaciones</th><th>Propio</th><th>Del cuartel</th></tr></thead>
+                <tbody>
+                  {options.tipos_ropa.map((type) => {
+                    const item = formItems.find((row) => row.ropatipo_id === type.ropatipo_id);
+                    return (
+                      <tr key={type.ropatipo_id}>
+                        <th scope="row">{type.nombre}</th>
+                        <td><input aria-label={`Número de control: ${type.nombre}`} maxLength="80" value={item?.numero_control || ""} onChange={(event) => updateFormItem(type.ropatipo_id, "numero_control", event.target.value)} /></td>
+                        <td><input aria-label={`Talle: ${type.nombre}`} maxLength="30" value={item?.talla || ""} onChange={(event) => updateFormItem(type.ropatipo_id, "talla", event.target.value)} /></td>
+                        <td><input aria-label={`Observaciones: ${type.nombre}`} maxLength="500" value={item?.observaciones || ""} onChange={(event) => updateFormItem(type.ropatipo_id, "observaciones", event.target.value)} /></td>
+                        <td><input aria-label={`Propio: ${type.nombre}`} type="checkbox" checked={Boolean(item?.propio)} onChange={(event) => updateFormItem(type.ropatipo_id, "propio", event.target.checked)} /></td>
+                        <td><input aria-label={`Del cuartel: ${type.nombre}`} type="checkbox" checked={Boolean(item?.del_cuartel)} onChange={(event) => updateFormItem(type.ropatipo_id, "del_cuartel", event.target.checked)} /></td>
+                      </tr>
+                    );
+                  })}
+                  {!options.tipos_ropa.length && <tr><td className="empty-state" colSpan="6">Agregue tipos de ropa desde Gestión de stock para crear planillas.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <label className="delivery-general-observations">
+              Observaciones generales
+              <textarea maxLength="2000" value={observations} onChange={(event) => setObservations(event.target.value)} />
+            </label>
+            <div className="form-actions">
+              <button className="button button-primary" type="submit" disabled={saving || !options.bomberos.length || !options.tipos_ropa.length}>
+                {saving ? "Guardando…" : "Crear planilla"}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      <section className="panel inventory-panel">
+        <div className="section-heading inventory-heading">
+          <div><h2>Planillas guardadas</h2><p className="subtitle">Abrí una planilla para imprimirla o consultar su comprobante firmado.</p></div>
+          <span className="count-badge">{forms.length} planillas</span>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>ID</th><th>Bombero</th><th>Legajo</th><th>Creación</th><th>Comprobante</th><th></th></tr></thead>
+            <tbody>
+              {sortedForms.map((form) => (
+                <tr key={form.planilla_id}>
+                  <td>#{form.planilla_id}</td>
+                  <td>{form.bombero_nombre}<small className="table-subtext">{form.bombero_rango}</small></td>
+                  <td>{form.legajo}</td>
+                  <td>{formatLoadedAt(form.fecha_creacion)}</td>
+                  <td>{form.tiene_comprobante ? "Imagen archivada" : "Pendiente"}</td>
+                  <td><button className="text-button" type="button" onClick={() => setSelectedFormId(String(form.planilla_id))}>Ver planilla</button></td>
+                </tr>
+              ))}
+              {!loading && !forms.length && <tr><td className="empty-state" colSpan="6">Todavía no hay planillas guardadas.</td></tr>}
+              {loading && <tr><td className="empty-state" colSpan="6">Cargando planillas…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <PaginationControls pagination={formsPagination.controls} />
+      </section>
+
+      {selectedForm && (
+        <section className="panel inventory-panel delivery-preview-panel">
+          <div className="section-heading inventory-heading delivery-preview-toolbar">
+            <div><h2>Planilla #{selectedForm.planilla_id}</h2><p className="subtitle">Creada el {formatLoadedAt(selectedForm.fecha_creacion)} por {selectedForm.creado_por_nombre}.</p></div>
+            <div className="delivery-toolbar-actions">
+              <button className="button button-primary" type="button" onClick={() => window.print()}>Imprimir / Guardar PDF</button>
+              <button className="button button-quiet" type="button" onClick={() => setSelectedFormId("")}>Cerrar</button>
+            </div>
+          </div>
+          <article className="delivery-printable">
+            <header className="delivery-document-heading">
+              <img src="/bomberos-logo.png" alt="" />
+              <div className="delivery-institution">
+                <h2>Asociación Bomberos Voluntarios de Carlos Casares</h2>
+                <p>Hipólito Yrigoyen 460 - Tel. (02395) 454198 - Emergencias 100</p>
+                <p>(6530) Carlos Casares - Buenos Aires - República Argentina</p>
+              </div>
+              <div className="delivery-document-title">
+                <strong>CONTROL DE ROPA</strong>
+                <span>Planilla N.º {selectedForm.planilla_id}</span>
+              </div>
+            </header>
+            <div className="delivery-person-details">
+              <table>
+                <tbody>
+                  <tr>
+                    <td colSpan="2"><strong>CASILLERO N°:</strong> {selectedForm.casillero || "—"}</td>
+                    <td colSpan="2"><strong>AÑO:</strong> {selectedForm.anio}</td>
+                    <td colSpan="2"><strong>LEGAJO N°:</strong> {selectedForm.legajo}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan="4"><strong>NOMBRE Y APELLIDO:</strong> {selectedForm.bombero_nombre}</td>
+                    <td colSpan="2"><strong>GRADO:</strong> {selectedForm.bombero_rango}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan="6" className="delivery-control-date"><strong>FECHA DE CONTROL:</strong> {selectedForm.fecha_control}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="table-scroll delivery-print-table">
+              <table>
+                <thead><tr><th>Descripción</th><th>Control N°</th><th>Talles</th><th>Observaciones</th><th>Propio</th><th>Del cuartel</th></tr></thead>
+                <tbody>{selectedForm.items.map((item) => (
+                  <tr key={item.ropatipo_id}>
+                    <th scope="row">{item.tipo_nombre}</th>
+                    <td>{item.numero_control || " "}</td><td>{item.talla || " "}</td>
+                    <td>{item.observaciones || " "}</td>
+                    <td>{item.propio ? "X" : ""}</td><td>{item.del_cuartel ? "X" : ""}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <section className="delivery-document-observations"><strong>OBSERVACIONES:</strong><p>{selectedForm.observaciones || " "}</p></section>
+            <footer className="delivery-signatures">
+              <div className="delivery-signature-box"><strong>FIRMA DEL SUB OFICIAL ENCARGADO</strong></div>
+              <div className="delivery-signature-fields">
+                <div><strong>FIRMA EN CONFORMIDAD</strong></div>
+                <div><strong>ACLARACIÓN</strong></div>
+              </div>
+            </footer>
+            <div className="delivery-document-footer">
+              <strong>ASOCIACIÓN BOMBEROS VOLUNTARIOS DE CARLOS CASARES</strong>
+              <span>FUNDADA EL 19 DE AGOSTO DE 1957 - PERSONERÍA JURÍDICA N° 2663 DEL 5 DE MAYO DE 1958</span>
+            </div>
+          </article>
+          <div className="delivery-proof-section">
+            <div>
+              <h3>Foto de confirmación firmada</h3>
+              {selectedForm.tiene_comprobante
+                ? <p className="muted-state">{selectedForm.comprobante_nombre} · cargada por {selectedForm.comprobante_subido_por} el {formatLoadedAt(selectedForm.comprobante_fecha_carga)}</p>
+                : <p className="muted-state">Todavía no hay una imagen archivada para esta planilla.</p>}
+            </div>
+            {selectedForm.tiene_comprobante ? (
+              <a className="text-button" href={`/api/delivery-forms/${selectedForm.planilla_id}/proof`} target="_blank" rel="noreferrer">Abrir imagen completa</a>
+            ) : (
+              <form className="delivery-proof-upload" onSubmit={uploadProof}>
+                <label>Adjuntar imagen (PNG, JPEG o WebP; máximo 15 MB)
+                  <input type="file" accept="image/png,image/jpeg,image/webp" capture="environment" required onChange={(event) => setProofFile(event.target.files?.[0] || null)} />
+                </label>
+                <button className="button button-primary" type="submit" disabled={!proofFile || uploading}>
+                  {uploading ? "Archivando…" : "Guardar imagen firmada"}
+                </button>
+              </form>
+            )}
+          </div>
+          {selectedForm.tiene_comprobante && (
+            <img className="delivery-proof-image" src={`/api/delivery-forms/${selectedForm.planilla_id}/proof`} alt={`Comprobante firmado de la planilla ${selectedForm.planilla_id}`} />
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
 function MyClothingSection({ canReviewRequests }) {
   const [tab, setTab] = useState("mine");
   const [items, setItems] = useState([]);
@@ -2275,6 +2570,7 @@ const SECTION_ROUTES = {
   inventory: "/inventory",
   assignments: "/assignments",
   providers: "/providers",
+  "delivery-forms": "/delivery-forms",
   "my-clothing": "/my-clothing",
 };
 
@@ -2290,6 +2586,7 @@ function getUserCapabilities(user) {
     canAccessStock: canManageStock || permissions.has("Consultar stock sin modificarlo"),
     canManageProviders: canManageStock || permissions.has("Gestionar proveedores y catálogos"),
     canManageAssignments: canManageStock || permissions.has("Gestionar asignaciones y devoluciones"),
+    canManageDeliveryForms: user.is_admin || permissions.has("Gestionar planillas de entrega"),
     canReviewRequests: canManageStock || permissions.has("Revisar solicitudes de prendas"),
     canViewHistory: canManageUsers
       || canManagePermissions
@@ -2304,6 +2601,7 @@ function getDefaultSection(user) {
   if (capabilities.canAccessStock) return "inventory";
   if (capabilities.canManageProviders) return "providers";
   if (capabilities.canManageAssignments) return "assignments";
+  if (capabilities.canManageDeliveryForms) return "delivery-forms";
   if (capabilities.canViewHistory) return "history";
   return "my-clothing";
 }
@@ -2320,7 +2618,8 @@ export default function App() {
         : window.location.pathname === "/history" ? "history"
           : window.location.pathname === "/providers" ? "providers"
             : window.location.pathname === "/assignments" ? "assignments"
-              : window.location.pathname === "/my-clothing" ? "my-clothing" : "users",
+              : window.location.pathname === "/delivery-forms" ? "delivery-forms"
+                : window.location.pathname === "/my-clothing" ? "my-clothing" : "users",
   );
   const [mobileMenu, setMobileMenu] = useState(false);
   const [sessionError, setSessionError] = useState("");
@@ -2345,7 +2644,8 @@ export default function App() {
           : currentPath === "/history" ? "history"
             : currentPath === "/providers" ? "providers"
               : currentPath === "/assignments" ? "assignments"
-                : currentPath === "/my-clothing" ? "my-clothing" : "users");
+                : currentPath === "/delivery-forms" ? "delivery-forms"
+                  : currentPath === "/my-clothing" ? "my-clothing" : "users");
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -2356,7 +2656,7 @@ export default function App() {
       setSession(null);
       return;
     }
-    if (path !== "/users" && path !== "/permissions" && path !== "/inventory" && path !== "/history" && path !== "/providers" && path !== "/assignments" && path !== "/my-clothing") {
+    if (path !== "/users" && path !== "/permissions" && path !== "/inventory" && path !== "/history" && path !== "/providers" && path !== "/assignments" && path !== "/delivery-forms" && path !== "/my-clothing") {
       window.history.replaceState({}, "", "/");
       setPath("/");
       setSession(null);
@@ -2373,6 +2673,7 @@ export default function App() {
             canAccessStock,
             canManageProviders,
             canManageAssignments,
+            canManageDeliveryForms,
             canViewHistory,
           } = getUserCapabilities(user);
           const routeAllowed = path === "/my-clothing"
@@ -2381,6 +2682,7 @@ export default function App() {
             || (path === "/inventory" && canAccessStock)
             || (path === "/providers" && canManageProviders)
             || (path === "/assignments" && canManageAssignments)
+            || (path === "/delivery-forms" && canManageDeliveryForms)
             || (path === "/history" && canViewHistory);
           if (routeAllowed) {
             setSession(user);
@@ -2453,6 +2755,7 @@ export default function App() {
     canAccessStock,
     canManageProviders,
     canManageAssignments,
+    canManageDeliveryForms,
     canReviewRequests,
     canViewHistory,
   } = getUserCapabilities(session);
@@ -2463,7 +2766,8 @@ export default function App() {
         : activeSection === "inventory" ? canAccessStock
           : activeSection === "assignments" ? canManageAssignments
             : activeSection === "providers" ? canManageProviders
-              : activeSection === "my-clothing" ? true : false;
+              : activeSection === "delivery-forms" ? canManageDeliveryForms
+                : activeSection === "my-clothing" ? true : false;
   const sectionTitles = {
     users: "Gestión de usuarios",
     permissions: "Gestión de permisos",
@@ -2472,6 +2776,7 @@ export default function App() {
     "my-clothing": "Mis prendas",
     history: "Historial de gestión",
     providers: "Gestión de proveedores",
+    "delivery-forms": "Planillas de entrega",
   };
 
   return (
@@ -2487,6 +2792,7 @@ export default function App() {
           {canAccessStock && <button className={`nav-item ${activeSection === "inventory" ? "active" : ""}`} type="button" onClick={() => navigateToSection("inventory")}><span aria-hidden="true">R</span>{canManageStock ? "Gestión de stock" : "Consulta de stock"}</button>}
           {canManageAssignments && <button className={`nav-item ${activeSection === "assignments" ? "active" : ""}`} type="button" onClick={() => navigateToSection("assignments")}><span aria-hidden="true">A</span>Asignación de prendas</button>}
           {canManageProviders && <button className={`nav-item ${activeSection === "providers" ? "active" : ""}`} type="button" onClick={() => navigateToSection("providers")}><span aria-hidden="true">V</span>Proveedores</button>}
+          {canManageDeliveryForms && <button className={`nav-item ${activeSection === "delivery-forms" ? "active" : ""}`} type="button" onClick={() => navigateToSection("delivery-forms")}><span aria-hidden="true">E</span>Planillas de entrega</button>}
         </nav>
         <div className="sidebar-user"><div className="permission-avatar">{session.nombres.charAt(0)}{session.apellidos.charAt(0)}</div><div><strong>{session.nombres} {session.apellidos}</strong><small>{session.legajo}</small></div><button type="button" onClick={logout} title="Cerrar sesión">Salir</button></div>
       </aside>
@@ -2508,7 +2814,8 @@ export default function App() {
               : activeSection === "inventory" ? <InventorySection canManageStock={canManageStock} />
                 : activeSection === "assignments" ? <ClothingAssignmentsSection />
                   : activeSection === "my-clothing" ? <MyClothingSection canReviewRequests={canReviewRequests} />
-                    : activeSection === "providers" ? <ProvidersSection /> : <UserHistorySection />
+                    : activeSection === "providers" ? <ProvidersSection />
+                      : activeSection === "delivery-forms" ? <DeliveryFormsSection /> : <UserHistorySection />
           : <section className="panel permission-editor"><h2>Sin permisos asignados</h2><p className="muted-state">Contacte a un administrador para solicitar acceso.</p></section>}
       </main>
     </div>

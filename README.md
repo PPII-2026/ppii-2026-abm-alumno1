@@ -20,8 +20,10 @@ ruta:
 python init_db.py --db "C:\ruta\al\proyecto.db"
 ```
 
-La inicialización es repetible y conserva los datos existentes. Las fechas se
-guardan como texto ISO 8601 (`YYYY-MM-DD` o `YYYY-MM-DD HH:MM:SS`); los campos
+La inicialización es repetible y conserva los datos existentes. En una base
+nueva carga rangos, permisos, estados y tipos de prenda predeterminados; las
+iniciales de cada tipo se usan como prefijo de los códigos de stock. Las fechas
+se guardan como texto ISO 8601 (`YYYY-MM-DD` o `YYYY-MM-DD HH:MM:SS`); los campos
 booleanos usan `0` y `1`. Las claves foráneas se activan al inicializar la
 base. Como SQLite activa las claves foráneas por conexión, para futuras
 operaciones directas con `sqlite3` usa `connect_database()` de `init_db.py`.
@@ -29,10 +31,9 @@ Al configurar SQLAlchemy habrá que activar esa misma opción en cada conexión.
 
 ## Gestión de usuarios
 
-La primera inicialización carga los rangos indicados para el personal. Se
-conservan rangos existentes y las inicializaciones posteriores no duplican
-entradas. Los usuarios se guardan en `personal`; la baja es lógica
-(`inactivo = 1`) para mantener el historial y sus relaciones.
+Los rangos y tipos de prenda existentes se conservan y las inicializaciones
+posteriores no duplican entradas. Los usuarios se guardan en `personal`; la baja
+es lógica (`inactivo = 1`) para mantener el historial y sus relaciones.
 
 Para iniciar la API desde la raíz del proyecto:
 
@@ -64,10 +65,10 @@ HTTPS, configura `BOMBEROS_COOKIE_SECURE=1` en el proceso de la API para marcar
 la cookie como `Secure`.
 La ruta `/` siempre muestra el inicio de sesión. Después de ingresar, las
 secciones están disponibles en `/my-clothing`, `/users`, `/permissions`,
-`/inventory`, `/assignments`, `/providers` y `/history`; el menú lateral y el
-historial del navegador permiten navegar entre ellas mientras la sesión siga
-activa. Todo usuario activo puede acceder a Mis prendas aunque no tenga permisos
-administrativos.
+`/inventory`, `/assignments`, `/providers`, `/delivery-forms` y `/history`; el
+menú lateral y el historial del navegador permiten navegar entre ellas mientras
+la sesión siga activa. Todo usuario activo puede acceder a Mis prendas aunque
+no tenga permisos administrativos.
 
 La gestión de usuarios permite combinar búsqueda con filtros de estado, reserva
 y rango. La sección **Historial** registra altas, modificaciones, bajas y
@@ -124,6 +125,16 @@ El sistema muestra avisos emergentes de prendas próximas a vencer (7 días) y
 garantías próximas a finalizar (14 días) a quienes tienen acceso al stock.
 Quienes pueden revisar solicitudes también reciben avisos de comentarios en
 prendas. Los avisos se pueden cerrar durante la sesión.
+La sección **Planillas de entrega** permite crear una planilla asociada a un
+bombero, con casillero, año, fecha de control, observaciones y un renglón por
+cada tipo de ropa registrado. Guarda el identificador, la fecha de creación y
+una copia de los datos del bombero y de los tipos para conservar el formato
+histórico. Se puede imprimir o guardar como PDF desde el navegador y archivar
+una imagen de confirmación firmada en PNG, JPEG o WebP (hasta 15 MB), que queda
+asociada a la planilla y puede consultarse posteriormente. Las imágenes se
+guardan en `delivery_form_proofs`, junto a la base de datos. El acceso requiere
+el permiso **Gestionar planillas de entrega**; los administradores también
+pueden acceder.
 Las listas de registros cuentan con paginación y permiten mostrar 10, 25 o 50
 elementos por página.
 El apartado independiente **Asignación de prendas** del menú lateral tiene las
@@ -156,6 +167,9 @@ python -m unittest discover -s tests
   sus catálogos.
 - `proveedor_catalogo`: metadatos y versiones de catálogos adjuntos; los
   archivos se almacenan en disco junto a la base de datos.
+- `entrega_planilla`, `entrega_planilla_item` y
+  `entrega_planilla_comprobante`: planillas de entrega, sus renglones y los
+  metadatos de la imagen firmada archivada.
 - `ropa_personal`: historial de asignaciones y devoluciones de ropa al personal.
 - `ropa_historial`: auditoría de altas, modificaciones y bajas del stock.
 - `ropa_comentario`: comentarios asociados a una persona y una prenda.

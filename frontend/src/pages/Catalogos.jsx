@@ -123,23 +123,49 @@ export default function Catalogos() {
           subtitle="Proveedores de ingresos."
           resource={proveedores}
           service={api.proveedores}
-          columns={[{ key: 'id', label: 'ID' }, { key: 'nombre', label: 'Nombre' }]}
-          formFields={[{ key: 'nombre', label: 'Nombre', required: true, placeholder: 'Nombre del proveedor' }]}
-          toPayload={(f) => ({ nombre: f.nombre })}
-          initial={{ nombre: '' }}
+          columns={[
+            { key: 'id', label: 'ID' },
+            { key: 'nombre', label: 'Nombre' },
+            { key: 'email', label: 'Email' },
+            { key: 'telefono', label: 'Teléfono' },
+            { key: 'descripcion', label: 'Descripción' },
+          ]}
+          formFields={[
+            { key: 'nombre', label: 'Nombre', required: true, placeholder: 'Nombre del proveedor' },
+            { key: 'email', label: 'Email', type: 'email', placeholder: 'proveedor@correo.com' },
+            { key: 'telefono', label: 'Teléfono', type: 'tel', placeholder: 'Ej: 11 5555-5555' },
+            { key: 'descripcion', label: 'Descripción', placeholder: 'Descripción del proveedor' },
+          ]}
+          toPayload={(f) => ({
+            nombre: f.nombre,
+            email: f.email || null,
+            telefono: f.telefono || null,
+            descripcion: f.descripcion || null,
+          })}
+          initial={{ nombre: '', email: '', telefono: '', descripcion: '' }}
         />
         <CrudSection
           title="Personal"
           subtitle="Personas a las que se asigna ropa."
           resource={personal}
           service={api.personal}
-          columns={[{ key: 'id', label: 'ID' }, { key: 'nombre', label: 'Nombre' }, { key: 'apellido', label: 'Apellido' }]}
+          columns={[
+            { key: 'id', label: 'ID' },
+            { key: 'legajo', label: 'Legajo' },
+            { key: 'nombre', label: 'Nombre' },
+            { key: 'apellido', label: 'Apellido' },
+          ]}
           formFields={[
+            { key: 'legajo', label: 'Legajo', type: 'number', placeholder: 'Ej: 1234' },
             { key: 'nombre', label: 'Nombre', required: true, placeholder: 'Nombre' },
             { key: 'apellido', label: 'Apellido', placeholder: 'Apellido' },
           ]}
-          toPayload={(f) => ({ nombre: f.nombre, apellido: f.apellido || null })}
-          initial={{ nombre: '', apellido: '' }}
+          toPayload={(f) => ({
+            nombre: f.nombre,
+            apellido: f.apellido || null,
+            legajo: f.legajo ? Number(f.legajo) : null,
+          })}
+          initial={{ legajo: '', nombre: '', apellido: '' }}
         />
       </div>
     </div>

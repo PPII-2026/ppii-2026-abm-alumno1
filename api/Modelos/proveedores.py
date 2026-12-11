@@ -10,11 +10,14 @@ class Proveedores(Base):
     __tablename__ = "proveedores"
 
     id: Mapped[int] = MappedColumn(Integer, primary_key=True, autoincrement=True)
-    nombre: Mapped[str] = MappedColumn(String, nullable=False)
+    nombre: Mapped[str] = MappedColumn(String(100), nullable=False)
+    email: Mapped[str | None] = MappedColumn(String(100), nullable=True)
+    telefono: Mapped[str | None] = MappedColumn(String(50), nullable=True)
+    descripcion: Mapped[str | None] = MappedColumn(String(300), nullable=True)
 
     lotes: Mapped[list["Lotes"]] = relationship(back_populates="proveedor")
 
-    CAMPOS_JSON = ("id", "nombre")
+    CAMPOS_JSON = ("id", "nombre", "email", "telefono", "descripcion")
 
     @classmethod
     def from_json(cls, data: dict) -> "Proveedores":
@@ -35,4 +38,7 @@ class Proveedores(Base):
         return {
             "id": self.id,
             "nombre": self.nombre,
+            "email": self.email,
+            "telefono": self.telefono,
+            "descripcion": self.descripcion,
         }

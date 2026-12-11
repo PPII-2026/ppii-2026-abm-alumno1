@@ -12,10 +12,11 @@ class Personal(Base):
     id: Mapped[int] = MappedColumn(Integer, primary_key=True, autoincrement=True)
     nombre: Mapped[str] = MappedColumn(String(100), nullable=False)
     apellido: Mapped[str | None] = MappedColumn(String(100), nullable=True)
+    legajo: Mapped[int | None] = MappedColumn(Integer, nullable=True)
 
     activos: Mapped[list["PersonalRopaActiva"]] = relationship(back_populates="personal")
 
-    CAMPOS_JSON = ("id", "nombre", "apellido")
+    CAMPOS_JSON = ("id", "nombre", "apellido", "legajo")
 
     @classmethod
     def from_json(cls, data: dict) -> "Personal":
@@ -37,4 +38,5 @@ class Personal(Base):
             "id": self.id,
             "nombre": self.nombre,
             "apellido": self.apellido,
+            "legajo": self.legajo,
         }

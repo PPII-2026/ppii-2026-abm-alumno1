@@ -30,6 +30,7 @@ export const api = {
   lotes: crud('/lotes'),
   ingresos: crud('/ingresos'),
   ingresosDisponibles: { listar: () => request('/ingresos-disponibles/') },
+  ingresosDescontinuados: crud('/ingresos-descontinuados'),
   personal: crud('/personal'),
   personalRopaActiva: crud('/personal-ropa-activas'),
   personalRopaDesasignada: crud('/personal-ropa-desasignadas'),

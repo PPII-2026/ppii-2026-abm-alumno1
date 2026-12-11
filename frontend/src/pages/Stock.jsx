@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { api } from '../services/api'
-import { useResource } from '../hooks/useApi'
+import { useResource, useMutation } from '../hooks/useApi'
 import { Panel, Badge, Empty, Loading, ErrorBox, formatDate, daysUntil } from '../components/Ui'
 
 function vencimientoTone(v) {
@@ -15,6 +15,19 @@ export default function Stock() {
   const disponibles = useResource(() => api.ingresosDisponibles.listar(), [])
   const [q, setQ] = useState('')
   const [filtro, setFiltro] = useState('todos')
+  const [msg, setMsg] = useState(null)
+  const [err, setErr] = useState(null)
+
+  const descontinuar = useMutation(
+    (ingresoRopaId) => api.ingresosDescontinuados.crear({ ingresoRopaId, fecha: new Date().toISOString().slice(0, 10) }),
+    () => { disponibles.refetch(); setMsg('Ingreso marcado como descontinuado.') },
+  )
+
+  const onDescontinuar = async (ingresoRopaId) => {
+    setMsg(null); setErr(null)
+    if (!window.confirm('¿Marcar este ingreso como descontinuado? Dejará de aparecer en el stock disponible.')) return
+    try { await descontinuar.run(ingresoRopaId) } catch (e) { setErr(e.message) }
+  }
 
   const items = useMemo(() => {
     let list = disponibles.data || []
@@ -63,6 +76,8 @@ export default function Stock() {
         flush
       >
         <ErrorBox error={disponibles.error} onRetry={disponibles.refetch} />
+        {err && <div className="inline-alert error" style={{ margin: '12px 20px 0' }}>{err}</div>}
+        {msg && <div className="inline-alert success" style={{ margin: '12px 20px 0' }}>{msg}</div>}
         {disponibles.loading ? <Loading /> : items.length ? (
           <div className="table-wrap">
             <table>
@@ -82,7 +97,14 @@ export default function Stock() {
                       <td>{i.cantidad}</td>
                       <td>{i.usados}</td>
                       <td><strong>{i.cantidadDisponible}</strong></td>
-                      <td><Badge tone={v.tone}>{v.label}</Badge></td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <Badge tone={v.tone}>{v.label}</Badge>
+                          {v.tone === 'red' && (
+                            <button className="btn btn-sm btn-danger" onClick={() => onDescontinuar(i.id)} disabled={descontinuar.loading}>Descontinuar</button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   )
                 })}

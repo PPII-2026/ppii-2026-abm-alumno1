@@ -10,6 +10,7 @@ from .Cruds.ropaVista import RopaVistaAPI
 from .database import db_session, init_db
 from .Modelos import (
     Categorias,
+    IngresosDescontinuados,
     IngresosRopa,
     Lotes,
     NumerosRopa,
@@ -64,6 +65,18 @@ def create_app(config=None):
             .joinedload(Ropa.categoria),
             joinedload(RopaDescontinuada.numeroRopa)
             .joinedload(NumerosRopa.ingreso)
+            .joinedload(IngresosRopa.talle),
+        ],
+    )
+    register_api(
+        app,
+        IngresosDescontinuados,
+        "ingresos-descontinuados",
+        load=[
+            joinedload(IngresosDescontinuados.ingreso)
+            .joinedload(IngresosRopa.ropa)
+            .joinedload(Ropa.categoria),
+            joinedload(IngresosDescontinuados.ingreso)
             .joinedload(IngresosRopa.talle),
         ],
     )

@@ -119,6 +119,24 @@ tbody tr:hover { background: #fbfdff; }
 .kbd-hint { color: var(--muted); font-size: 0.82rem; }
 .loading { padding: 40px 20px; text-align: center; color: var(--muted); }
 
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center;
+  padding: 24px; background: rgba(15, 23, 42, .45); overflow-y: auto;
+}
+.modal {
+  width: min(900px, 100%); margin: auto 0; align-self: flex-start;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 20px 60px rgba(15, 23, 42, .25);
+}
+.modal-header {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  padding: 18px 20px; border-bottom: 1px solid var(--border);
+}
+.modal-header h2 { font-size: 1.05rem; }
+.modal-header p { color: var(--muted); font-size: 0.88rem; margin-top: 2px; }
+.modal-body { padding: 20px; }
+.modal-body .table-wrap { border: 1px solid var(--border); border-radius: 12px; }
+
 @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
 @media (max-width: 720px) {
   .app-shell { padding: 16px; }

@@ -1,5 +1,6 @@
 from ..database import Base
 from .categorias import Categorias
+from .ingresosDescontinuados import IngresosDescontinuados
 from .ingresosRopa import IngresosRopa
 from .lotes import Lotes
 from .numerosRopa import NumerosRopa
@@ -18,6 +19,7 @@ __all__ = [
     "NumerosRopa",
     "Ropa",
     "Proveedores",
+    "IngresosDescontinuados",
     "IngresosRopa",
     "Personal",
     "PersonalRopaActiva",

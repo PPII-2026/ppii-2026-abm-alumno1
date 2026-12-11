@@ -27,6 +27,7 @@
 | nombre| VARCHAR(100)| Nombre del proveedor |
 | email | varchar(100) | email | 
 | telefono | varchar(50) | telefono | 
+| descripcion | varchar(300) | descripcion | 
 
 ## lotes
 | Campo       | Tipo      | Descripción        |
@@ -51,8 +52,8 @@
 | Campo | Tipo       | Descripción        |
 |-------|------------|--------------------|
 | id    | INT        | Clave primaria     |
-| nombre| VARCHAR(100)| Nombre del personal |
-| apellido | varchar(100) | apellido | 
+| nombre | VARCHAR(100) | Nombre del personal |
+| legajo | INT | numero de legajo |
 
 ## numerosRopa
 | Campo | Tipo       | Descripción        |
@@ -80,3 +81,42 @@
 |-------|------------|--------------------|
 |id|INT|PK|
 |numeroRopaId|INT|FK -> numerosRopa(id)|
+
+## ingresosDescontinuados
+| Campo | Tipo       | Descripción        |
+|-------|------------|--------------------|
+|id|INT|PK|
+|ingresoRopaId| INT| FK -> ingresosRopa(id)|
+|fecha|DATE|Fecha de desactivacion|
+
+## personalRopaPropia
+| Campo | Tipo       | Descripción        |
+|-------|------------|--------------------|
+| id | INT | PK |
+| personalId | INT | FK -> personal(id) |
+| ropaId | INT | FK -> ropa(id) | 
+| fecha | DATE | fecha de asignacion | 
+
+## personalRopaPropiaDesasignada
+| Campo | Tipo       | Descripción        |
+|-------|------------|--------------------|
+| id | INT | PK |
+| personalRopaPropiaId | INT | FK -> personalRopaPropiaId | 
+| fecha | DATE | fecha de desasignado |  
+
+## tallesPersonal
+| Campo | Tipo       | Descripción        |
+|-------|------------|--------------------|
+| id | INT | PK |
+| personalId | INT | FK -> personal(id) | 
+| talleToraxId | INT | FK -> talles(id) | 
+| tallePiernasId | INT | FK -> talles(id) | 
+| talleCalzadoId | INT | FK -> talles(id) |
+
+## comentarioPrenda
+| Campo | Tipo       | Descripción        |
+|-------|------------|--------------------|
+| id | INT | PK | 
+| numeroRopaId | INT | FK -> numerosRopa(id) | 
+| comentario | varchar(300) | comentario/descripcion de prenda | 
+

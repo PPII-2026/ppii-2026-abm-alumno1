@@ -16,6 +16,8 @@ from .Modelos import (
     NumerosRopa,
     Personal,
     PersonalRopaDesasignada,
+    PersonalRopaPropia,
+    PersonalRopaPropiaDesasignada,
     Proveedores,
     Ropa,
     RopaDescontinuada,
@@ -48,6 +50,27 @@ def create_app(config=None):
     register_api(app, Lotes, "lotes")
     register_api(app, NumerosRopa, "numeros-ropa")
     register_api(app, PersonalRopaDesasignada, "personal-ropa-desasignadas")
+    register_api(
+        app,
+        PersonalRopaPropia,
+        "personal-ropa-propias",
+        load=[
+            joinedload(PersonalRopaPropia.personal),
+            joinedload(PersonalRopaPropia.ropa).joinedload(Ropa.categoria),
+        ],
+    )
+    register_api(
+        app,
+        PersonalRopaPropiaDesasignada,
+        "personal-ropa-propias-desasignadas",
+        load=[
+            joinedload(PersonalRopaPropiaDesasignada.personalRopaPropia)
+            .joinedload(PersonalRopaPropia.personal),
+            joinedload(PersonalRopaPropiaDesasignada.personalRopaPropia)
+            .joinedload(PersonalRopaPropia.ropa)
+            .joinedload(Ropa.categoria),
+        ],
+    )
     register_api(
         app,
         Ropa,

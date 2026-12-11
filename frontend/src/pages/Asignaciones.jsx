@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { api } from '../services/api'
 import { useResource, useMutation } from '../hooks/useApi'
+import { usePersonalRopaPropia, usePersonalRopaPropiaDesasignada } from '../hooks/usePersonalRopaPropia'
 import { Panel, Field, Empty, Loading, ErrorBox, Badge, formatDate, daysUntil } from '../components/Ui'
 
 export default function Asignaciones() {
@@ -9,6 +10,9 @@ export default function Asignaciones() {
   const disponibles = useResource(() => api.ingresosDisponibles.listar(), [])
   const desasignadas = useResource(() => api.personalRopaDesasignada.listar(), [])
   const descontinuadas = useResource(() => api.ropaDescontinuada.listar(), [])
+  const ropas = useResource(() => api.ropa.listar(), [])
+  const ropasPropias = usePersonalRopaPropia()
+  const bajasRopaPropia = usePersonalRopaPropiaDesasignada()
 
   const [msg, setMsg] = useState(null)
   const [err, setErr] = useState(null)
@@ -18,9 +22,10 @@ export default function Asignaciones() {
   const [buscarLegajo, setBuscarLegajo] = useState('')
   const [filtroPersonal, setFiltroPersonal] = useState('todos')
   const [personaModal, setPersonaModal] = useState(null)
-  const [modalModo, setModalModo] = useState('ingreso') // ingreso | numero
+  const [modalModo, setModalModo] = useState('ingreso') // ingreso | numero | propia
   const [modalIngresoRopaId, setModalIngresoRopaId] = useState('')
   const [modalNumeroRopaId, setModalNumeroRopaId] = useState('')
+  const [modalRopaPropiaId, setModalRopaPropiaId] = useState('')
   const [modalFecha, setModalFecha] = useState(() => new Date().toISOString().slice(0, 10))
   const [modalRopa, setModalRopa] = useState('')
   const [modalCategoria, setModalCategoria] = useState('')
@@ -34,7 +39,7 @@ export default function Asignaciones() {
   const [fCategoria, setFCategoria] = useState('')
   const [fVenc, setFVenc] = useState('todos')
 
-  const refetchAll = () => { vista.refetch(); disponibles.refetch(); personal.refetch(); desasignadas.refetch(); descontinuadas.refetch() }
+  const refetchAll = () => { vista.refetch(); disponibles.refetch(); personal.refetch(); desasignadas.refetch(); descontinuadas.refetch(); ropasPropias.refetch(); bajasRopaPropia.refetch() }
 
   const asignar = useMutation(
     (payload) => api.personalRopaActiva.crear(payload),
@@ -49,8 +54,23 @@ export default function Asignaciones() {
     refetchAll(); setMsg('Ropa marcada como descontinuada.')
   })
 
-  const asignadas = useMemo(() => vista.data?.asignada || [], [vista.data])
+  const asignadasEmpresa = useMemo(() => vista.data?.asignada || [], [vista.data])
   const noAsignadas = useMemo(() => vista.data?.noAsignada || [], [vista.data])
+
+  const idsRopaPropiaDesasignada = useMemo(
+    () => new Set((bajasRopaPropia.data || []).map((b) => b.personalRopaPropiaId)),
+    [bajasRopaPropia.data],
+  )
+
+  const ropasPropiasActivas = useMemo(
+    () => (ropasPropias.data || []).filter((r) => !idsRopaPropiaDesasignada.has(r.id)),
+    [ropasPropias.data, idsRopaPropiaDesasignada],
+  )
+
+  const asignadas = useMemo(() => [
+    ...asignadasEmpresa.map((a) => ({ ...a, origen: 'empresa', uid: `empresa-${a.id}` })),
+    ...ropasPropiasActivas.map((r) => ({ ...r, origen: 'propia', uid: `propia-${r.id}` })),
+  ], [asignadasEmpresa, ropasPropiasActivas])
 
   const personalSinAsignar = useMemo(() => {
     const pers = personal.data || []
@@ -100,8 +120,12 @@ export default function Asignaciones() {
   }, [personal.data, asignacionesPorPersona, buscarPersonal, buscarLegajo, filtroPersonal])
 
   const categoriasDisponibles = useMemo(() => (
-    [...new Set([...(disponibles.data || []), ...noAsignadas].map((i) => i.categoria).filter(Boolean))].sort()
-  ), [disponibles.data, noAsignadas])
+    [...new Set([
+      ...(disponibles.data || []),
+      ...noAsignadas,
+      ...(ropas.data || []),
+    ].map((i) => i.categoria).filter(Boolean))].sort()
+  ), [disponibles.data, noAsignadas, ropas.data])
 
   const modalDisponibles = useMemo(() => {
     let lista = disponibles.data || []
@@ -118,6 +142,14 @@ export default function Asignaciones() {
     if (modalCategoria) lista = lista.filter((n) => n.categoria === modalCategoria)
     return lista
   }, [noAsignadas, modalRopa, modalCategoria])
+
+  const modalRopasPropias = useMemo(() => {
+    let lista = ropas.data || []
+    const busqueda = modalRopa.trim().toLowerCase()
+    if (busqueda) lista = lista.filter((r) => (r.nombre || '').toLowerCase().includes(busqueda))
+    if (modalCategoria) lista = lista.filter((r) => r.categoria === modalCategoria)
+    return lista
+  }, [ropas.data, modalRopa, modalCategoria])
 
   const asignacionesPersona = useMemo(
     () => (personaModal ? asignacionesPorPersona.get(personaModal.id) || [] : []),
@@ -147,6 +179,7 @@ export default function Asignaciones() {
     setModalModo('ingreso')
     setModalIngresoRopaId('')
     setModalNumeroRopaId('')
+    setModalRopaPropiaId('')
     setModalFecha(new Date().toISOString().slice(0, 10))
     setModalRopa('')
     setModalCategoria('')
@@ -165,6 +198,22 @@ export default function Asignaciones() {
     setModalMsg(null); setModalErr(null)
     if (!personaModal) { setModalErr('Seleccioná un personal.'); return }
     if (!modalFecha) { setModalErr('Seleccioná una fecha.'); return }
+
+    if (modalModo === 'propia') {
+      if (!modalRopaPropiaId) { setModalErr('Seleccioná una prenda del catálogo.'); return }
+
+      try {
+        await ropasPropias.crear.run({
+          personalId: Number(personaModal.id),
+          ropaId: Number(modalRopaPropiaId),
+          fecha: modalFecha,
+        })
+        setModalRopaPropiaId('')
+        setModalMsg('Ropa propia asignada correctamente.')
+      } catch (e2) { setModalErr(e2.message) }
+
+      return
+    }
 
     const payload = { personalId: Number(personaModal.id), fecha: modalFecha }
 
@@ -197,14 +246,27 @@ export default function Asignaciones() {
     } catch (e2) { setModalErr(e2.message) }
   }
 
+  const onDesasignarPropia = async (personalRopaPropiaId) => {
+    setMsg(null); setErr(null)
+    try { await bajasRopaPropia.crear.run({ personalRopaPropiaId, fecha: new Date().toISOString().slice(0, 10) }) } catch (e2) { setErr(e2.message) }
+  }
+
+  const onDesasignarPropiaModal = async (personalRopaPropiaId) => {
+    setModalMsg(null); setModalErr(null)
+    try {
+      await bajasRopaPropia.crear.run({ personalRopaPropiaId, fecha: new Date().toISOString().slice(0, 10) })
+      setModalMsg('Ropa propia desasignada correctamente.')
+    } catch (e2) { setModalErr(e2.message) }
+  }
+
   const onDiscontinuar = async (nroId) => {
     setMsg(null); setErr(null)
     if (!window.confirm(`¿Marcar número de ropa ${nroId} como descontinuado? No podrá reasignarse.`)) return
     try { await discontinuar.run({ numeroRopaId: Number(nroId) }) } catch (e2) { setErr(e2.message) }
   }
 
-  const loading = vista.loading || personal.loading || disponibles.loading
-  const error = vista.error || personal.error || disponibles.error
+  const loading = vista.loading || personal.loading || disponibles.loading || ropas.loading || ropasPropias.loading || bajasRopaPropia.loading
+  const error = vista.error || personal.error || disponibles.error || ropas.error || ropasPropias.error || bajasRopaPropia.error
 
   return (
     <div className="page-grid">
@@ -212,7 +274,7 @@ export default function Asignaciones() {
       {err && <div className="inline-alert error">{err}</div>}
       {msg && <div className="inline-alert success">{msg}</div>}
       <div className="stats-grid">
-        <div className="stat-card ok"><div className="stat-label">Asignadas activas</div><div className="stat-value">{loading ? '…' : asignadas.length}</div><div className="stat-detail">Prendas actualmente en uso</div></div>
+        <div className="stat-card ok"><div className="stat-label">Asignadas activas</div><div className="stat-value">{loading ? '…' : asignadas.length}</div><div className="stat-detail">Prendas de empresa y propias en uso</div></div>
         <div className="stat-card"><div className="stat-label">Números sin asignar</div><div className="stat-value">{loading ? '…' : noAsignadas.length}</div><div className="stat-detail">Disponibles para entrega</div></div>
         <div className="stat-card warn"><div className="stat-label">Personal sin asignar</div><div className="stat-value">{loading ? '…' : personalSinAsignar.length}</div><div className="stat-detail">Sin prendas activas</div></div>
         <div className="stat-card danger"><div className="stat-label">Descontinuadas</div><div className="stat-value">{descontinuadas.loading ? '…' : (descontinuadas.data || []).length}</div><div className="stat-detail">No reasignables</div></div>
@@ -220,7 +282,7 @@ export default function Asignaciones() {
 
       <Panel
         title="Personal y asignaciones"
-        subtitle="Buscá personal, revisá sus asignaciones activas y asigná ropa nueva (desde ingreso) o re-asigná un número existente."
+        subtitle="Buscá personal, revisá sus asignaciones activas y asigná ropa nueva (desde ingreso), re-asigná un número existente o registrá ropa propia."
         actions={<>
           <input className="input" placeholder="Buscar por nombre o apellido..." value={buscarPersonal} onChange={(e) => setBuscarPersonal(e.target.value)} />
           <input className="input" placeholder="Legajo..." value={buscarLegajo} onChange={(e) => setBuscarLegajo(e.target.value)} />
@@ -274,21 +336,28 @@ export default function Asignaciones() {
               {asignacionesPersona.length ? (
                 <div className="table-wrap">
                   <table>
-                    <thead><tr><th>Ropa</th><th>Categoría</th><th>Talle</th><th>N° Ropa</th><th>Vencimiento</th><th>Fecha</th><th></th></tr></thead>
+                    <thead><tr><th>Ropa</th><th>Origen</th><th>Categoría</th><th>Talle</th><th>N° Ropa</th><th>Vencimiento</th><th>Fecha</th><th></th></tr></thead>
                     <tbody>
                       {asignacionesPersona.map((a) => {
                         const d = daysUntil(a.vencimiento)
                         const vTone = d === null ? 'gray' : d < 0 ? 'red' : d <= 30 ? 'warn' : 'green'
                         const vLabel = d === null ? 'Sin venc.' : d < 0 ? 'Vencida' : d <= 30 ? `Por vencer (${d}d)` : 'Vigente'
                         return (
-                          <tr key={a.id}>
+                          <tr key={a.uid ?? a.id}>
                             <td><strong>{a.ropa || '—'}</strong></td>
+                            <td><Badge tone={a.origen === 'propia' ? 'blue' : 'green'}>{a.origen === 'propia' ? 'Propia' : 'Empresa'}</Badge></td>
                             <td>{a.categoria ? <Badge tone="blue">{a.categoria}</Badge> : '—'}</td>
                             <td>{a.talle ? <Badge tone="gray">{a.talle}</Badge> : '—'}</td>
                             <td>{a.numeroRopaId ?? '—'}</td>
                             <td><div>{formatDate(a.vencimiento)}</div><Badge tone={vTone}>{vLabel}</Badge></td>
                             <td>{formatDate(a.fecha)}</td>
-                            <td><button className="btn btn-sm btn-danger" onClick={() => onDesasignarModal(a.id)} disabled={desasignar.loading}>Desasignar</button></td>
+                            <td>
+                              {a.origen === 'propia' ? (
+                                <button className="btn btn-sm btn-danger" onClick={() => onDesasignarPropiaModal(a.id)} disabled={bajasRopaPropia.crear.loading}>Desasignar</button>
+                              ) : (
+                                <button className="btn btn-sm btn-danger" onClick={() => onDesasignarModal(a.id)} disabled={desasignar.loading}>Desasignar</button>
+                              )}
+                            </td>
                           </tr>
                         )
                       })}
@@ -301,9 +370,10 @@ export default function Asignaciones() {
               <form onSubmit={onAsignarModal}>
                 <div className="form-grid">
                   <Field label="Modo de asignación">
-                    <select value={modalModo} onChange={(e) => { setModalModo(e.target.value); setModalIngresoRopaId(''); setModalNumeroRopaId('') }}>
+                    <select value={modalModo} onChange={(e) => { setModalModo(e.target.value); setModalIngresoRopaId(''); setModalNumeroRopaId(''); setModalRopaPropiaId('') }}>
                       <option value="ingreso">Desde ingreso (stock disponible)</option>
                       <option value="numero">Re-asignar número existente</option>
+                      <option value="propia">Ropa propia del personal</option>
                     </select>
                   </Field>
                   <Field label="Fecha de asignación">
@@ -318,7 +388,7 @@ export default function Asignaciones() {
                       {categoriasDisponibles.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </Field>
-                  {modalModo === 'ingreso' ? (
+                  {modalModo === 'ingreso' && (
                     <Field label="Ingreso disponible">
                       <select value={modalIngresoRopaId} onChange={(e) => setModalIngresoRopaId(e.target.value)} required>
                         <option value="">Seleccionar ingreso</option>
@@ -329,7 +399,8 @@ export default function Asignaciones() {
                         ))}
                       </select>
                     </Field>
-                  ) : (
+                  )}
+                  {modalModo === 'numero' && (
                     <Field label="Número de ropa (sin asignar)">
                       <select value={modalNumeroRopaId} onChange={(e) => setModalNumeroRopaId(e.target.value)} required>
                         <option value="">Seleccionar número de ropa</option>
@@ -341,12 +412,37 @@ export default function Asignaciones() {
                       </select>
                     </Field>
                   )}
+                  {modalModo === 'propia' && (
+                    <Field label="Prenda propia (catálogo)">
+                      <select value={modalRopaPropiaId} onChange={(e) => setModalRopaPropiaId(e.target.value)} required>
+                        <option value="">Seleccionar prenda</option>
+                        {modalRopasPropias.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.nombre}{r.categoria ? ` / ${r.categoria}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
                 </div>
                 {!modalDisponibles.length && modalModo === 'ingreso' && <div className="kbd-hint" style={{ marginTop: 10 }}>No hay ingresos disponibles con los filtros actuales.</div>}
                 {!modalNumeros.length && modalModo === 'numero' && <div className="kbd-hint" style={{ marginTop: 10 }}>No hay números de ropa sin asignar con los filtros actuales.</div>}
+                {!modalRopasPropias.length && modalModo === 'propia' && (
+                  <div className="kbd-hint" style={{ marginTop: 10 }}>
+                    {(ropas.data || []).length
+                      ? 'No hay prendas en el catálogo con los filtros actuales.'
+                      : 'No hay prendas en el catálogo. Cargalas desde Catálogos.'}
+                  </div>
+                )}
                 <div className="form-actions">
-                  <button type="submit" className="btn btn-primary" disabled={asignar.loading}>
-                    {asignar.loading ? 'Asignando...' : modalModo === 'ingreso' ? 'Asignar ropa nueva' : 'Re-asignar ropa'}
+                  <button type="submit" className="btn btn-primary" disabled={asignar.loading || ropasPropias.crear.loading}>
+                    {asignar.loading || ropasPropias.crear.loading
+                      ? 'Asignando...'
+                      : modalModo === 'ingreso'
+                        ? 'Asignar ropa nueva'
+                        : modalModo === 'numero'
+                          ? 'Re-asignar ropa'
+                          : 'Asignar ropa propia'}
                   </button>
                 </div>
               </form>
@@ -357,7 +453,7 @@ export default function Asignaciones() {
 
       <Panel
         title="Ropa asignada"
-        subtitle="Prendas activas. Filtrá por persona, ropa, categoría o vencimiento."
+        subtitle="Prendas activas de la empresa y propias del personal. Filtrá por persona, ropa, categoría o vencimiento."
         actions={<>
           <input className="input" placeholder="Persona..." value={fPersona} onChange={(e) => setFPersona(e.target.value)} />
           <input className="input" placeholder="Legajo..." value={fLegajo} onChange={(e) => setFLegajo(e.target.value)} />
@@ -378,14 +474,14 @@ export default function Asignaciones() {
         {vista.loading ? <Loading /> : asignadasFiltradas.length ? (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Personal</th><th>Ropa</th><th>Categoría</th><th>Talle</th><th>N° Ropa</th><th>Vencimiento</th><th>Fecha</th><th>Estado</th><th></th></tr></thead>
+              <thead><tr><th>Personal</th><th>Ropa</th><th>Origen</th><th>Categoría</th><th>Talle</th><th>N° Ropa</th><th>Vencimiento</th><th>Fecha</th><th>Estado</th><th></th></tr></thead>
               <tbody>
                 {asignadasFiltradas.map((a) => {
                   const d = daysUntil(a.vencimiento)
                   const vTone = d === null ? 'gray' : d < 0 ? 'red' : d <= 30 ? 'warn' : 'green'
                   const vLabel = d === null ? 'Sin venc.' : d < 0 ? 'Vencida' : d <= 30 ? `Por vencer (${d}d)` : 'Vigente'
                   return (
-                    <tr key={a.id}>
+                    <tr key={a.uid ?? a.id}>
                       <td>
                         <strong>{a.personal || '—'}</strong>
                         {legajoPorPersonal.get(a.personalId) != null && (
@@ -393,6 +489,7 @@ export default function Asignaciones() {
                         )}
                       </td>
                       <td>{a.ropa || '—'}</td>
+                      <td><Badge tone={a.origen === 'propia' ? 'blue' : 'green'}>{a.origen === 'propia' ? 'Propia' : 'Empresa'}</Badge></td>
                       <td>{a.categoria ? <Badge tone="blue">{a.categoria}</Badge> : '—'}</td>
                       <td>{a.talle ? <Badge tone="gray">{a.talle}</Badge> : '—'}</td>
                       <td>{a.numeroRopaId ?? '—'}</td>
@@ -401,9 +498,15 @@ export default function Asignaciones() {
                       <td><Badge tone="green">Asignada</Badge></td>
                       <td>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button className="btn btn-sm btn-danger" onClick={() => onDesasignar(a.id)} disabled={desasignar.loading}>Desasignar</button>
-                          {d !== null && d < 0 && a.numeroRopaId != null && (
-                            <button className="btn btn-sm btn-danger" onClick={() => onDiscontinuar(a.numeroRopaId)} disabled={discontinuar.loading}>Descontinuar</button>
+                          {a.origen === 'propia' ? (
+                            <button className="btn btn-sm btn-danger" onClick={() => onDesasignarPropia(a.id)} disabled={bajasRopaPropia.crear.loading}>Desasignar</button>
+                          ) : (
+                            <>
+                              <button className="btn btn-sm btn-danger" onClick={() => onDesasignar(a.id)} disabled={desasignar.loading}>Desasignar</button>
+                              {d !== null && d < 0 && a.numeroRopaId != null && (
+                                <button className="btn btn-sm btn-danger" onClick={() => onDiscontinuar(a.numeroRopaId)} disabled={discontinuar.loading}>Descontinuar</button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>

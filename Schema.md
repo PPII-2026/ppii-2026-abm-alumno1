@@ -101,7 +101,7 @@
 | Campo | Tipo       | Descripción        |
 |-------|------------|--------------------|
 | id | INT | PK |
-| personalRopaPropiaId | INT | FK -> personalRopaPropiaId | 
+| personalRopaPropiaId | INT | FK -> personalRopaPropia(id) | 
 | fecha | DATE | fecha de desasignado |  
 
 ## tallesPersonal

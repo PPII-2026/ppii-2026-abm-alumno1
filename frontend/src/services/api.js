@@ -34,6 +34,8 @@ export const api = {
   personal: crud('/personal'),
   personalRopaActiva: crud('/personal-ropa-activas'),
   personalRopaDesasignada: crud('/personal-ropa-desasignadas'),
+  personalRopaPropia: crud('/personal-ropa-propias'),
+  personalRopaPropiaDesasignada: crud('/personal-ropa-propias-desasignadas'),
   ropaVista: { listar: (tipo) => request(tipo ? `/ropa-vista/?tipo=${tipo}` : '/ropa-vista/') },
   numerosRopa: crud('/numeros-ropa'),
   ropaDescontinuada: crud('/ropa-descontinuadas'),

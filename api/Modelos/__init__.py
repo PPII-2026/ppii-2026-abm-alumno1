@@ -7,6 +7,8 @@ from .numerosRopa import NumerosRopa
 from .personal import Personal
 from .personalRopaActiva import PersonalRopaActiva
 from .personalRopaDesasignada import PersonalRopaDesasignada
+from .personalRopaPropia import PersonalRopaPropia
+from .personalRopaPropiaDesasignada import PersonalRopaPropiaDesasignada
 from .proveedores import Proveedores
 from .ropa import Ropa
 from .ropaDescontinuada import RopaDescontinuada
@@ -24,6 +26,8 @@ __all__ = [
     "Personal",
     "PersonalRopaActiva",
     "PersonalRopaDesasignada",
+    "PersonalRopaPropia",
+    "PersonalRopaPropiaDesasignada",
     "RopaDescontinuada",
     "Talles",
 ]
